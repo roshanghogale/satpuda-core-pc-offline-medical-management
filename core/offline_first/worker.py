@@ -152,8 +152,10 @@ class SyncCycle:
             dropped = numbers.drop_taken(conn, fy, answer)
         self.last_number_check = time.time()
         for d in dropped:
-            log.warning("offline-first: %s numbers %s-%s are already used on the server (up to %s); "
-                        "a fresh block is reserved", d["kind"], d["next_serial"], d["to_serial"], d["taken"])
+            log.warning("offline-first: %s numbers %s-%s are taken or would leave a gap on the server "
+                        "(up to %s); a fresh block is reserved", d["kind"], d["next_serial"],
+                        d["to_serial"], d["taken"])
+        client.give_back(fy, dropped)
         return dropped
 
     def top_up_numbers(self) -> None:

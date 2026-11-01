@@ -75,6 +75,25 @@ def number_block(kind: str, fy_start_year: int, size: int) -> dict:
     })
 
 
+def release_block(kind: str, fy_start_year: int, from_serial: int, next_serial: int) -> dict:
+    """Give back the numbers left in a block this device dropped (numbers.drop_taken), so the
+    server's next number or block does not come after them and leave a gap in the book."""
+    return _call("POST", "/api/sync/v2/number-block/release", {
+        "install_id": install_id(), "kind": kind, "fy_start_year": int(fy_start_year),
+        "from_serial": int(from_serial), "next_serial": int(next_serial),
+    }, timeout=30.0)
+
+
+def give_back(fy_start_year: int, dropped: list) -> None:
+    """release_block for each dropped block; an older server (no such route) or no internet
+    is fine -- the server gives back a gone device's numbers by itself too."""
+    for d in dropped or []:
+        try:
+            release_block(d["kind"], fy_start_year, d["from_serial"], d["next_serial"])
+        except Exception:
+            pass
+
+
 def number_head(fy_start_year: int, ranges: dict) -> dict:
     """Which of the numbers this device has left are already held on the server (read-only):
     ranges = {"sales": [(51, 200)], "purchases": [(11, 50)]} -> per kind {"head": N,

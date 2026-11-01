@@ -103,7 +103,7 @@ def register_and_prepare(conn: sqlite3.Connection, *, head_revision: int, app_ve
     try:
         # Bills the server got some other way (a data import) may sit inside a block this
         # device held: drop such a block before the first bill, so the top-up below replaces it.
-        numbers.check_with_server(conn, fy, client.number_head)
+        client.give_back(fy, numbers.check_with_server(conn, fy, client.number_head))
     except Exception:
         pass                                     # an older server: the worker asks again
     for kind, size in numbers.BLOCK_SIZE.items():

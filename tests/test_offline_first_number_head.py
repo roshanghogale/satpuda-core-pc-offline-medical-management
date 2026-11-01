@@ -110,6 +110,39 @@ class NumberHead(unittest.TestCase):
         numbers.add_block(self.till, "sales", FY, 1, 200, 2)
         self.assertEqual(numbers.ranges_left(self.till, FY)["sales"][0][0], 502)
 
+    def test_a_dropped_block_is_given_back_to_the_server(self):
+        """Its unprinted numbers go back (POST /number-block/release), so the server's next block
+        does not start after them and leave a gap in the book (stores 145/149/151/154, Oct 2026)."""
+        from core.offline_first import client
+
+        self.sell()                              # 1 printed here
+        self.sync()
+        self.server.import_bills("sales", FY, 2, 500)
+        given = []
+        real = client.release_block
+        client.release_block = lambda kind, fy, frm, nxt: given.append((kind, fy, frm, nxt)) or {}
+        try:
+            self.cycle.last_number_check = 0.0
+            self.sync()
+        finally:
+            client.release_block = real
+        self.assertEqual(given, [("sales", FY, 1, 2)])
+        self.assertEqual(self.sell(), encode_sales_bill_no(501, FY))
+
+    def test_giving_back_never_stops_the_check(self):
+        from core.offline_first import client
+
+        real = client.release_block
+
+        def offline(*_a):
+            raise OSError("no internet")
+
+        client.release_block = offline
+        try:
+            client.give_back(FY, [{"kind": "sales", "from_serial": 1, "next_serial": 5}])
+        finally:
+            client.release_block = real
+
     def test_without_the_check_the_same_bill_is_quarantined(self):
         """What happened on live: the PC keeps its block and prints a number the import holds."""
         self.server.import_bills("sales", FY, 1, 500)
