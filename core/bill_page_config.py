@@ -27,8 +27,64 @@ _A4_LAYOUT_MM = {
 }
 
 
+# The bigger retail bill (owner, 31 Oct 2026: "an A5 bill for the store who wants bigger
+# bills, on the standard printer -- two on A4 or one on A5 -- just scale the styles and
+# increase the medicines"). It IS the A6 bill: the same page drawn on a page 1/ZOOM the
+# size of the paper, then zoomed to fill it. A5 is sqrt(2) = 1.41 times A6 each way, so
+# zooming 1.2 makes every letter 1.2 times bigger and leaves the rest of the height to
+# more medicine rows. Each key names the A6 layout it is drawn as.
+A5_BILL_ZOOM = 1.2
+A5_BILL_LAYOUTS = {
+    "a5_bill_one": "one_a6_landscape",   # one A5 bill on an A5 landscape page
+    "a5_bill_two": "two_copies",         # two A5 bills on an A4 portrait sheet
+    "a5_bill_top": "one_top",            # one A5 bill, top half of an A4 sheet
+    "a5_bill_bottom": "one_bottom",      # one A5 bill, bottom half of an A4 sheet
+}
+_A5_BILL_HINTS = {
+    "a5_bill_one": "A5 Landscape — 1 A5 bill",
+    "a5_bill_two": "A4 Portrait — 2 A5 bills, cut centre",
+    "a5_bill_top": "A4 Portrait — 1 A5 bill, top half",
+    "a5_bill_bottom": "A4 Portrait — 1 A5 bill, bottom half",
+}
+
+
+def _a5_bill_layout(layout_key: str) -> dict:
+    """The A6 layout it is drawn as, on a page 1/A5_BILL_ZOOM of the paper: the extra
+    height goes to the medicine table, the extra width is shared as on A6."""
+    a6 = get_pdf_save_layout(A5_BILL_LAYOUTS[layout_key])
+    page_w, page_h = (210.0, 148.0) if layout_key == "a5_bill_one" else (210.0, 297.0)
+    zoom = A5_BILL_ZOOM
+    a6_w, a6_h = _parse_mm_value(a6["body_w"]), _parse_mm_value(a6["body_h"])
+    bills_high = 1 if layout_key == "a5_bill_one" else 2
+    view_w, view_h = page_w / zoom, page_h / zoom
+    grow_w = view_w - a6_w
+    grow_h = (view_h - a6_h) / bills_high
+    out = dict(a6)
+
+    def mm(value: float) -> str:
+        return f"{value:.2f}mm"
+
+    inv_w = _parse_mm_value(a6["inv_w"])
+    wide = (inv_w + grow_w) / inv_w
+    out["inv_w"] = mm(inv_w + grow_w)
+    out["inv_h"] = mm(_parse_mm_value(a6["inv_h"]) + grow_h)
+    out["table_h"] = mm(_parse_mm_value(a6["table_h"]) + grow_h)
+    for key in ("shop_col", "totals_col"):
+        out[key] = mm(_parse_mm_value(a6[key]) * wide)
+    out["body_w"], out["body_h"] = mm(view_w), mm(view_h)
+    out["page_css"] = f"@page {{ size: {page_w:g}mm {page_h:g}mm; margin: 0; }}"
+    out["page_mm"] = (page_w, page_h)
+    out["zoom"] = zoom
+    out["a5_bill"] = layout_key
+    out["print_paper"] = "A5" if layout_key == "a5_bill_one" else "A4"
+    out["toolbar_hint"] = _A5_BILL_HINTS[layout_key]
+    return out
+
+
 def get_pdf_save_layout(pdf_layout: str = "two_copies") -> dict:
     """A5 portrait — upright bills filling each half (no 90° rotation)."""
+    if str(pdf_layout or "").lower() in A5_BILL_LAYOUTS:
+        return _a5_bill_layout(str(pdf_layout).lower())
     layout_mm = {
         "inv_w": 140.0,
         "inv_h": 96.0,
@@ -115,6 +171,8 @@ def pdf_paper_mm_from_settings(settings: dict | None) -> tuple[float, float] | N
         except Exception:
             layout_key = "two_copies"
     layout = get_pdf_save_layout(str(layout_key or "two_copies"))
+    if layout.get("page_mm"):
+        return layout["page_mm"]
     width = _parse_mm_value(layout.get("body_w", ""))
     height = _parse_mm_value(layout.get("body_h", ""))
     if width <= 0 or height <= 0:

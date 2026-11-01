@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from core.bill_config import BillContext, get_bill_body_padding, get_bill_content_scale
+from core.bill_config import (
+    A5_BILL_EXTRA_ROWS, BillContext, get_bill_body_padding, get_bill_content_scale,
+)
 from core import bill_heading
 from core.bill_gst import gst_strip_figures
 from core.bill_page_config import (
@@ -945,6 +947,27 @@ def _scale_layout_mm(layout: dict, scale: float) -> dict:
     return out
 
 
+def _zoom_css(layout: dict) -> str:
+    """The A5 bill is the A6 bill drawn on a smaller page and zoomed to fill the paper
+    (core/bill_page_config.A5_BILL_ZOOM); every other bill: nothing."""
+    zoom = layout.get("zoom")
+    if not zoom:
+        return ""
+    return f"\n  html {{ zoom: {float(zoom):g}; }}"
+
+
+def _a5_bill_note(layout: dict, count: int = 0) -> str:
+    key = layout.get("a5_bill")
+    if count:
+        return (f"{count} different A5 bills on A4 portrait" if key == "a5_bill_two"
+                else "1 A5 bill on A5 landscape")
+    return {
+        "a5_bill_one": "1 A5 bill on A5 landscape — full page",
+        "a5_bill_two": "2 A5 bills on A4 portrait — cut centre",
+        "a5_bill_top": "1 A5 bill on A4 portrait — top half",
+    }.get(key, "1 A5 bill on A4 portrait — bottom half")
+
+
 def render_classic_html(ctx: BillContext, settings: Dict[str, Any] | None = None) -> str:
     settings = settings or load_bill_print_settings()
     for_pdf_save = bool(settings.get("for_pdf_save"))
@@ -971,7 +994,9 @@ def render_classic_html(ctx: BillContext, settings: Dict[str, Any] | None = None
         font_scale = max(0.78, min(1.0, settings.get("font_size_pct", 100) / 100 * 0.9))
         pdf_layout = layout.get("pdf_layout") or "two_copies"
         copies = int(layout.get("pdf_copies") or 2)
-        if copies >= 2:
+        if layout.get("a5_bill"):
+            copies_note = _a5_bill_note(layout)
+        elif copies >= 2:
             copies_note = "2 upright bills on A5 portrait — cut centre"
         elif pdf_layout == "one_a6_landscape":
             copies_note = "1 upright bill on A6 landscape — full page"
@@ -999,8 +1024,10 @@ def render_classic_html(ctx: BillContext, settings: Dict[str, Any] | None = None
     logo_tr_top = max(0.0, min(25.0, float(settings.get("logo_top_right_margin_top", 1.2) or 1.2)))
     logo_tr_right = max(0.0, min(25.0, float(settings.get("logo_top_right_margin_right", 1.5) or 1.5)))
     from core.bill_config import one_row_footer_bonus
+    # An A5 bill's taller table keeps its type as big for its extra rows as well.
     density = _density_class(len(ctx.items) + len(getattr(ctx, "returns", None) or []),
-                             one_row_footer_bonus(settings))
+                             one_row_footer_bonus(settings)
+                             + (A5_BILL_EXTRA_ROWS if layout.get("a5_bill") else 0))
     batch_body = settings.get("_batch_body_override")
     if batch_body:
         body_content = batch_body
@@ -1939,7 +1966,7 @@ def render_classic_html(ctx: BillContext, settings: Dict[str, Any] | None = None
     html.preview-mode, html.preview-mode body {{
       background: transparent !important;
     }}
-  }}
+  }}{_zoom_css(layout)}
 </style>
 </head>
 <body class="{density} {page_mode}{page_align}{dm_class}">
@@ -2016,7 +2043,26 @@ def render_classic_bill_html_multi(
         raise ValueError("No bills to render.")
     settings = dict(settings or load_bill_print_settings())
     paper = (settings.get("paper_size") or "A5").upper()
-    if paper == "A5":
+    from core.bill_config import BILL_FORMAT_A5, get_bill_format
+
+    if get_bill_format(settings) == BILL_FORMAT_A5:
+        # A5 bills: two different ones to an A4 sheet (halves, as two A6 bills on A5),
+        # else one to an A5 page.
+        from core.bill_page_config import get_pdf_save_layout
+
+        key = "a5_bill_two" if paper == "A4" else "a5_bill_one"
+        settings["for_pdf_save"] = True
+        settings["orientation"] = "portrait"
+        settings["pdf_save_layout"] = key
+        layout = get_pdf_save_layout(key)
+        if key == "a5_bill_two":
+            body_content = _build_classic_body_multi(contexts, settings, "A5", layout)
+            page_mode, page_align = "a5-portrait", " for-pdf-save a5-pdf-two"
+        else:
+            body_content = _build_pdf_save_body(contexts[0], settings, "one_a6_landscape", layout)
+            page_mode, page_align = "a6-landscape", " for-pdf-save a5-pdf-one-a6"
+        copies_note = _a5_bill_note(layout, len(contexts))
+    elif paper == "A5":
         settings["for_pdf_save"] = True
         settings["orientation"] = "portrait"
         from core.bill_page_config import get_pdf_save_layout

@@ -10,6 +10,12 @@ export type SettingsBundle = {
     templates: Opt[]
     paper_sizes: string[]
     bill_size_modes: Opt[] | string[]
+    /** Retail bill size per Print Sales button: a6 (normal) / a5 (bigger). */
+    bill_formats?: Opt[]
+    /** Wholesale invoice paper per button: A5 (one a page) / A4 (two a sheet). */
+    wholesale_papers?: Opt[]
+    /** Wholesale invoice look: classic / memo. */
+    wholesale_invoice_styles?: Opt[]
     half_positions: Opt[]
     a4_two_copy_layouts: Opt[]
     enter_actions: Opt[]

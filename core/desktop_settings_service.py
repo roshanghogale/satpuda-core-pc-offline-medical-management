@@ -444,6 +444,21 @@ def get_options() -> dict[str, Any]:
                 "label": bill_size_mode_label(BILL_SIZE_DOT_MATRIX),
             },
         ],
+        # The retail bill's size per Print Sales button (core/bill_config.BILL_FORMAT_*).
+        "bill_formats": [
+            {"value": "a6", "label": "A6 (normal)"},
+            {"value": "a5", "label": "A5 (bigger bill, standard printer)"},
+        ],
+        # The wholesale invoice's own paper per button (core/bill_config.wholesale_paper).
+        "wholesale_papers": [
+            {"value": "A5", "label": "A5 — one invoice per page"},
+            {"value": "A4", "label": "A4 — two invoices per sheet"},
+        ],
+        # The wholesale invoice's look (bill_templates/wholesale_invoice.INVOICE_STYLES).
+        "wholesale_invoice_styles": [
+            {"value": "classic", "label": "GST Invoice (as now)"},
+            {"value": "memo", "label": "Tax Invoice — memo style (MRP, Qty, Free first)"},
+        ],
         "half_positions": [
             {"value": "bottom", "label": "Bottom half"},
             {"value": "top", "label": "Top half"},
@@ -1354,7 +1369,9 @@ def save_pharmacy(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, A
         cur.pop("bill_heading", None)
         cur.pop("bill_supply_reason", None)
         cur.update(bill_in)
-        # Clamp Print Sales slot copies like Tk (A6≤1, A5≤2, A4≤4)
+        # Clamp Print Sales slot copies like Tk (A6≤1, A5≤2, A4≤4; A5 bills A5≤1, A4≤2)
+        from core.bill_config import get_bill_format, max_bill_copies
+
         for slot in (1, 2):
             key = f"print_slot_{slot}"
             slot_cfg = cur.get(key)
@@ -1365,12 +1382,7 @@ def save_pharmacy(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, A
                 copies = int(slot_cfg.get("copies") or (2 if slot == 1 else 1))
             except (TypeError, ValueError):
                 copies = 2 if slot == 1 else 1
-            if paper == "A6":
-                max_c = 1
-            elif paper == "A5":
-                max_c = 2
-            else:
-                max_c = 4
+            max_c = max_bill_copies(paper, get_bill_format(slot_cfg))
             slot_cfg = dict(slot_cfg)
             slot_cfg["copies"] = max(1, min(max_c, copies))
             slot_cfg["paper_size"] = paper

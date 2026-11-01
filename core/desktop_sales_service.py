@@ -2772,6 +2772,13 @@ def list_print_all_candidates(conn, body: dict[str, Any]) -> dict[str, Any]:
         dot_matrix = bool(_is_dot_matrix_printer_mode())
     except Exception:
         dot_matrix = False
+    try:
+        from core.bill_config import get_bill_format, get_print_slot_settings, load_bill_print_settings
+        from core.history_print import PRINT_ALL_SLOT
+
+        bill_format = get_bill_format(get_print_slot_settings(load_bill_print_settings(), PRINT_ALL_SLOT))
+    except Exception:
+        bill_format = "a6"
     return {
         "ok": True,
         "bills": bills,
@@ -2779,6 +2786,8 @@ def list_print_all_candidates(conn, body: dict[str, Any]) -> dict[str, Any]:
         "unapplied_filters": unapplied,
         # The dialog shows "one bill at a time" instead of the bills-per-sheet choice.
         "dot_matrix": dot_matrix,
+        # Print Sales 2's bill size: A5 bills go two to an A4 sheet, one to an A5 page.
+        "bill_format": bill_format,
     }
 
 
@@ -2797,6 +2806,9 @@ def print_all_sales(conn, body: dict[str, Any]) -> dict[str, Any]:
     from core.bill_config import copy_label_text
 
     copy_label = copy_label_text(str(body.get("copy_label") or ""))
+    # Print All's Bill size (owner, 31 Oct 2026): "a6" / "a5"; absent = the button's own.
+    raw_format = str(body.get("bill_format") or "").strip().lower()
+    bill_format = raw_format if raw_format in ("a6", "a5") else None
 
     raw_ids = body.get("sale_ids")
     if isinstance(raw_ids, list) and raw_ids:
@@ -2844,7 +2856,8 @@ def print_all_sales(conn, body: dict[str, Any]) -> dict[str, Any]:
         from core.saved_files import describe
 
         saved, failures = save_bills_pdf(
-            conn, sale_ids, paper=paper, slot=slot, db_path=db_path, copy_label=copy_label
+            conn, sale_ids, paper=paper, slot=slot, db_path=db_path, copy_label=copy_label,
+            bill_format=bill_format,
         )
         if not saved:
             return {"ok": False, "error": "\n".join(failures) or "Could not save the PDF.",
@@ -2856,7 +2869,8 @@ def print_all_sales(conn, body: dict[str, Any]) -> dict[str, Any]:
         return out
 
     pages, failures = print_bills_batch(
-        conn, sale_ids, paper=paper, slot=slot, db_path=db_path, copy_label=copy_label
+        conn, sale_ids, paper=paper, slot=slot, db_path=db_path, copy_label=copy_label,
+        bill_format=bill_format,
     )
     ok = not failures
     if dot_matrix:

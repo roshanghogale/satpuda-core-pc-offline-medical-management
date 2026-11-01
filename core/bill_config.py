@@ -73,6 +73,10 @@ DEFAULT_BILL_PRINT_SETTINGS = {
     # the law asks a composition dealer for it, so a shop can tick it back on.
     "show_composition_line": False,
     "show_customer_due": False,
+    # The wholesale invoice's look (owner, 31 Oct 2026): "classic" (bill_templates/
+    # wholesale_invoice.py) or "memo" (wholesale_memo.py, the distributor's tax invoice).
+    # Wholesale only: no retail bill reads it.
+    "wholesale_invoice_style": "classic",
     "copies": 1,
     "pdf_save_layout": "two_copies",
     "sales_bill_save_dir": "",
@@ -173,6 +177,8 @@ def get_items_per_bill_page(settings: Dict[str, Any] | None = None, *, dot_matri
         n = max(1, min(15, n))
     else:
         n = min(50, n + one_row_footer_bonus(settings))
+        if get_bill_format(settings) == BILL_FORMAT_A5:
+            n = min(50, n + A5_BILL_EXTRA_ROWS)
     return n
 
 
@@ -193,6 +199,34 @@ def one_row_footer_bonus(settings: Dict[str, Any] | None) -> int:
 BILL_SIZE_NORMAL = "normal"
 BILL_SIZE_DOT_MATRIX = "dot_matrix"
 _BILL_SIZE_MODES = (BILL_SIZE_NORMAL, BILL_SIZE_DOT_MATRIX)
+
+# The retail bill's size, per Print Sales button (owner, 31 Oct 2026): "a6" is the bill
+# as it always was (two on A5, one on A6, up to four on A4); "a5" the bigger bill of the
+# standard printer -- two on an A4 sheet or one on an A5 page (core/bill_page_config,
+# A5_BILL_LAYOUTS). Absent = "a6". A dot matrix printer prints its own slip either way,
+# and the wholesale invoice has its own paper (wholesale_paper).
+BILL_FORMAT_A6 = "a6"
+BILL_FORMAT_A5 = "a5"
+# Medicine rows an A5 bill holds beyond the A6 bill's (its table is 18 mm taller).
+A5_BILL_EXTRA_ROWS = 8
+
+
+def get_bill_format(settings: Dict[str, Any] | None) -> str:
+    raw = str((settings or {}).get("bill_format") or "").strip().lower()
+    return BILL_FORMAT_A5 if raw == BILL_FORMAT_A5 else BILL_FORMAT_A6
+
+
+def max_bill_copies(paper: str, bill_format: str = BILL_FORMAT_A6) -> int:
+    """Copies of one bill a sheet holds: A6 bills 1 on A6, 2 on A5, 4 on A4; A5 bills 2
+    on A4, 1 on A5."""
+    p = str(paper or "A5").upper()
+    if bill_format == BILL_FORMAT_A5:
+        return 2 if p == "A4" else 1
+    if p == "A6":
+        return 1
+    if p == "A5":
+        return 2
+    return 4
 
 # Slight shrink on full-size PDF print so dot-matrix / pin printers do not clip the top border.
 PRINT_NORMAL_SAFE_SCALE = 0.96
@@ -409,6 +443,9 @@ def load_bill_print_settings() -> Dict[str, Any]:
             paper = "A4"
         if paper:
             slot_defaults["paper_size"] = paper
+        # The wholesale invoice's paper becomes the button's own from here: what it
+        # printed until now, kept by the next save, whatever the retail paper does later.
+        slot_defaults.setdefault("wholesale_paper", wholesale_paper(slot_defaults))
         settings[key] = slot_defaults
     # One-time: every saved settings file still says show_recovery_wish True, because
     # that was the default it was saved with. Turn it off once, like the slip; a shop
@@ -566,12 +603,7 @@ def get_bill_layout_copies(settings: Dict[str, Any] | None, paper: str | None = 
     """Bill copies laid out on one printed page (Print Sales slot setting)."""
     settings = settings or {}
     paper = (paper or settings.get("paper_size") or "A5").upper()
-    if paper == "A6":
-        max_c = 1
-    elif paper == "A5":
-        max_c = 2
-    else:
-        max_c = 4
+    max_c = max_bill_copies(paper, get_bill_format(settings))
     if settings.get("bill_copies") is not None:
         return max(1, min(max_c, int(settings["bill_copies"])))
     return 1
@@ -641,13 +673,12 @@ def get_print_slot_settings(settings: Dict[str, Any] | None, slot: int) -> Dict[
     paper = (base.get("paper_size") or "A5").upper()
     base["paper_size"] = paper
     base["orientation"] = "portrait"
+    if isinstance(slot_cfg, dict):
+        # The button's own: never inherited from the file's top level or another button.
+        base["bill_format"] = get_bill_format(slot_cfg)
+        base["wholesale_paper"] = wholesale_paper(slot_cfg)
     if isinstance(slot_cfg, dict) and slot_cfg.get("copies") is not None:
-        if paper == "A6":
-            max_c = 1
-        elif paper == "A5":
-            max_c = 2
-        else:
-            max_c = 4
+        max_c = max_bill_copies(paper, get_bill_format(base))
         base["bill_copies"] = max(1, min(max_c, int(slot_cfg.get("copies") or 1)))
     else:
         base["bill_copies"] = 1
@@ -717,6 +748,23 @@ def apply_print_bill_layout(
     paper = (out.get("paper_size") or "A5").upper()
     copies = max(1, min(4, int(print_slot_copies or out.get("bill_copies") or 1)))
 
+    if get_bill_format(out) == BILL_FORMAT_A5:
+        # The bigger bill: two (or one, at the button's half) on A4, else one on A5.
+        out["for_pdf_save"] = True
+        out["orientation"] = "portrait"
+        if paper == "A4":
+            if copies >= 2:
+                out["pdf_save_layout"] = "a5_bill_two"
+            else:
+                pos = str(out.get("a5_single_copy_position") or "bottom").strip().lower()
+                out["pdf_save_layout"] = "a5_bill_top" if pos == "top" else "a5_bill_bottom"
+        else:
+            paper = "A5"
+            out["pdf_save_layout"] = "a5_bill_one"
+        out["paper_size"] = paper
+        out["print_paper_hint"] = paper
+        return out
+
     if paper == "A6":
         # Dot-matrix counters feed A5; A6 is derived from top/bottom half of A5.
         out["for_pdf_save"] = True
@@ -778,9 +826,23 @@ def apply_print_bill_layout(
     return out
 
 
-def print_all_bills_per_page(paper: str) -> int:
+def wholesale_paper(slot_cfg: Dict[str, Any] | None) -> str:
+    """A Print Sales button's paper for the wholesale invoice: "A4" (two to a sheet) or
+    "A5" (a page each). Its own setting (owner, 31 Oct 2026: "the wholesale and retail are
+    completely different shops ... changing one should not affect other"); a button saved
+    before it had one keeps what it printed then -- A4 on an A4 button, else A5."""
+    cfg = slot_cfg or {}
+    raw = str(cfg.get("wholesale_paper") or "").strip().upper()
+    if raw in ("A4", "A5"):
+        return raw
+    return "A4" if str(cfg.get("paper_size") or "").strip().upper() == "A4" else "A5"
+
+
+def print_all_bills_per_page(paper: str, bill_format: str = BILL_FORMAT_A6) -> int:
     """How many different bills fit on one physical page for Print All."""
     p = (paper or "A6").upper()
+    if bill_format == BILL_FORMAT_A5:
+        return 2 if p == "A4" else 1
     if p == "A4":
         return 4
     if p == "A5":
@@ -788,10 +850,10 @@ def print_all_bills_per_page(paper: str) -> int:
     return 1
 
 
-def print_all_total_pages(bill_count: int, paper: str) -> int:
+def print_all_total_pages(bill_count: int, paper: str, bill_format: str = BILL_FORMAT_A6) -> int:
     if bill_count <= 0:
         return 0
-    per = print_all_bills_per_page(paper)
+    per = print_all_bills_per_page(paper, bill_format)
     return max(1, (bill_count + per - 1) // per)
 
 

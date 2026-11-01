@@ -546,14 +546,36 @@ body {{ font-family: 'Times New Roman', Times, serif; font-size: 7.6pt; line-hei
 """
 
 
+INVOICE_STYLES = ("classic", "memo")
+
+
+def invoice_style(style: str | None = None) -> str:
+    """The wholesale invoice's look: "classic" (this file) or "memo"
+    (bill_templates/wholesale_memo.py), from bill_print_settings "wholesale_invoice_style" --
+    a wholesale-only setting, which no retail bill reads."""
+    if style is None:
+        try:
+            from core.bill_config import load_bill_print_settings
+
+            style = load_bill_print_settings().get("wholesale_invoice_style")
+        except Exception:
+            style = None
+    style = str(style or "").strip().lower()
+    return style if style in INVOICE_STYLES else "classic"
+
+
 def render_wholesale_invoices_html(invs: list[dict], *, paper: str = "A5",
-                                   copy_label: str = "") -> str:
+                                   copy_label: str = "", style: str | None = None) -> str:
     """Several invoices in one document: an A5 landscape page each ("A5"), or two to an A4
     portrait sheet, top and bottom, with a dashed cut line between ("A4")."""
     paper = "A4" if str(paper or "").upper() == "A4" else "A5"
+    memo = invoice_style(style) == "memo"
+    if memo:
+        from bill_templates import wholesale_memo
     boxes: list[str] = []
     for inv in invs:
-        boxes += invoice_boxes(inv, copy_label)
+        boxes += (wholesale_memo.invoice_boxes(inv, copy_label) if memo
+                  else invoice_boxes(inv, copy_label))
     per = 2 if paper == "A4" else 1
     sheets = []
     for i in range(0, len(boxes), per):
@@ -566,14 +588,15 @@ def render_wholesale_invoices_html(invs: list[dict], *, paper: str = "A5",
                  else "GST INVOICE")
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{doc_title} {_e(title)}</title>
-<style>{_css(paper)}</style></head>
+<style>{_css(paper)}{wholesale_memo.css() if memo else ''}</style></head>
 <body class="paper-{paper.lower()}">
 {''.join(sheets)}
 </body></html>
 """
 
 
-def render_wholesale_invoice_html(inv: dict, *, paper: str = "A4", copy_label: str = "") -> str:
+def render_wholesale_invoice_html(inv: dict, *, paper: str = "A4", copy_label: str = "",
+                                  style: str | None = None) -> str:
     """One invoice: its own A5 landscape page(s) ("A5"), or the top half of an A4 portrait
     sheet ("A4")."""
-    return render_wholesale_invoices_html([inv], paper=paper, copy_label=copy_label)
+    return render_wholesale_invoices_html([inv], paper=paper, copy_label=copy_label, style=style)

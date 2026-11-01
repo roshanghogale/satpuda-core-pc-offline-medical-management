@@ -356,6 +356,8 @@ def shop_profile(conn) -> dict[str, Any]:
         "email": str(prof.get("email") or ""),
         "gstin": gstin,
         "dl_numbers": str(prof.get("dl_number") or ""),
+        # Printed by the "Tax invoice (memo)" style (bill_templates/wholesale_memo.py).
+        "fssai": str(prof.get("fssai_number") or ""),
         "state": state_from_gstin(gstin),
         "state_name": state_name(state_from_gstin(gstin)),
         "bank": bank,
@@ -1447,8 +1449,14 @@ def _invoice_extras(conn, sale: dict, lines: list[dict], shop: dict) -> dict[str
 def invoice_paper(settings: Optional[dict]) -> str:
     """The wholesale invoice is always A5 landscape (owner, 18 Oct 2026): on an A4 slot two
     of them share a portrait sheet ("A4"); on an A5 or A6 slot -- or any other -- it is a
-    page of its own ("A5")."""
-    paper = str((settings or {}).get("paper_size") or "").strip().upper()
+    page of its own ("A5"). The button's own wholesale paper decides when it has one
+    (core/bill_config.wholesale_paper, 31 Oct 2026), so the retail bill's paper and size
+    on the same button never move it."""
+    s = settings or {}
+    own = str(s.get("wholesale_paper") or "").strip().upper()
+    if own in ("A4", "A5"):
+        return own
+    paper = str(s.get("paper_size") or "").strip().upper()
     return "A4" if paper == "A4" else "A5"
 
 

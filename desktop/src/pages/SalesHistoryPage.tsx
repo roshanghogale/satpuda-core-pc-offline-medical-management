@@ -28,6 +28,7 @@ import { AlertDialog, type AlertState } from './SalesDialogs'
 import { ModernCombo } from './ModernCombo'
 import { ReturnTableRows } from './billReturns'
 import { useLayoutRowCount } from '../layoutRows'
+import { useBusinessMode } from '../wholesale/mode'
 import { useDashboardSection } from '../dashboardSections'
 import {
   ActionBar,
@@ -134,6 +135,10 @@ export function SalesHistoryPage({
   // Dot matrix: each bill is printed on its own slip, one after another, with
   // a printer reset in between -- never two or four bills to a sheet.
   const [printAllDotMatrix, setPrintAllDotMatrix] = useState(false)
+  // The bigger A5 bill for this Print All run; opens on Print Sales 2's own size
+  // (Settings > Sales Print Buttons). Retail only: a wholesale invoice is always A5.
+  const [printAllA5, setPrintAllA5] = useState(false)
+  const { isWholesale } = useBusinessMode()
   const [selectedRow, setSelectedRow] = useState<number | null>(null)
   const [alert, setAlert] = useState<AlertState | null>(null)
   // Pay a due from the list: a Due / Partial badge, or the row menu (core/history_pay.py).
@@ -556,6 +561,12 @@ export function SalesHistoryPage({
       )
       setPrintAllUnapplied(res.unapplied_filters || [])
       setPrintAllDotMatrix(Boolean(res.dot_matrix))
+      const a5Bills = res.bill_format === 'a5'
+      setPrintAllA5(a5Bills)
+      // An A5 bill has no A6 sheet: open on A4, two to a sheet. A wholesale
+      // invoice is always A5: a page each, or two to an A4 sheet.
+      if (isWholesale && printAllPaper === 'A6') setPrintAllPaper('A5')
+      else if (a5Bills && printAllPaper === 'A6') setPrintAllPaper('A4')
       setPrintAllOpen(true)
     } catch (e) {
       if (revertTo !== undefined) setPrintAllSchedule(revertTo)
@@ -584,6 +595,8 @@ export function SalesHistoryPage({
         to,
         sale_ids: ids,
         paper: printAllPaper,
+        // A wholesale invoice is always A5 (its own template); the size is retail only.
+        ...(isWholesale ? {} : { bill_format: printAllA5 ? 'a5' : 'a6' }),
         copy_label: printAllCopy,
         slot: 2,
         save_pdf: saveOnly,
@@ -1134,8 +1147,9 @@ export function SalesHistoryPage({
                   printAllPicked.size ? ' · dot matrix: one bill at a time' : ''
                 ) : (() => {
                   // Mirrors the engine's own bills-per-sheet rule.
-                  const per =
-                    printAllPaper === 'A4' ? 4 : printAllPaper === 'A5' ? 2 : 1
+                  const per = printAllA5 || isWholesale
+                    ? printAllPaper === 'A4' ? 2 : 1
+                    : printAllPaper === 'A4' ? 4 : printAllPaper === 'A5' ? 2 : 1
                   const sheets = Math.ceil(printAllPicked.size / per)
                   return printAllPicked.size
                     ? ` · ≈ ${sheets} sheet(s) (${per} per ${printAllPaper})`
@@ -1162,6 +1176,24 @@ export function SalesHistoryPage({
                 </p>
               ) : null}
               <div className="printall-controls">
+                {printAllDotMatrix || isWholesale ? null : (
+                <label>
+                  Bill size
+                  <select
+                    className="settings-input"
+                    value={printAllA5 ? 'a5' : 'a6'}
+                    onChange={(e) => {
+                      const a5 = e.target.value === 'a5'
+                      setPrintAllA5(a5)
+                      // An A5 bill has no A6 sheet: two to an A4 sheet.
+                      if (a5 && printAllPaper === 'A6') setPrintAllPaper('A4')
+                    }}
+                  >
+                    <option value="a6">A6 (normal)</option>
+                    <option value="a5">A5 (bigger bill)</option>
+                  </select>
+                </label>
+                )}
                 {printAllDotMatrix ? null : (
                 <label>
                   Paper
@@ -1170,9 +1202,23 @@ export function SalesHistoryPage({
                     value={printAllPaper}
                     onChange={(e) => setPrintAllPaper(e.target.value)}
                   >
-                    <option value="A6">A6 — one bill per sheet</option>
-                    <option value="A5">A5 — two per sheet</option>
-                    <option value="A4">A4 — four per sheet</option>
+                    {isWholesale ? (
+                      <>
+                        <option value="A5">A5 — one invoice per page</option>
+                        <option value="A4">A4 — two A5 invoices per sheet</option>
+                      </>
+                    ) : printAllA5 ? (
+                      <>
+                        <option value="A4">A4 — two A5 bills per sheet</option>
+                        <option value="A5">A5 — one A5 bill per page</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="A6">A6 — one bill per sheet</option>
+                        <option value="A5">A5 — two per sheet</option>
+                        <option value="A4">A4 — four per sheet</option>
+                      </>
+                    )}
                   </select>
                 </label>
                 )}

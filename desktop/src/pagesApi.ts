@@ -1787,6 +1787,8 @@ export function fetchPrintAllCandidates(opts: {
     unapplied_filters?: string[]
     /** Dot matrix printer: every bill prints on its own, one after another. */
     dot_matrix?: boolean
+    /** Print Sales 2's bill size: 'a5' = two to an A4 sheet, one to an A5 page. */
+    bill_format?: string
   }>(`/api/sales/print-all/candidates${qs({ ...opts })}`)
 }
 
@@ -1795,6 +1797,8 @@ export function printAllSalesBills(body: {
   to?: string
   sale_ids?: number[]
   paper?: string
+  /** Retail bill size for this run: 'a6' / 'a5'. Absent = Print Sales 2's own. */
+  bill_format?: string
   /** '' | 'customer' | 'store' -- printed under each bill (standard print). */
   copy_label?: string
   slot?: number

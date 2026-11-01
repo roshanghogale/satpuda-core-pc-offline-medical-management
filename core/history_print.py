@@ -206,6 +206,7 @@ def save_bills_pdf(
     slot: int = PRINT_ALL_SLOT,
     db_path: str | None = None,
     copy_label: str = "",
+    bill_format: str | None = None,
 ) -> tuple[str, list[str]]:
     """Print All's "Save PDF" (owner, 17 Oct 2026): the same pages Print would send,
     as ONE PDF in the shop's Exports folder instead of on paper, named with the save time
@@ -219,6 +220,7 @@ def save_bills_pdf(
 
     from core.bill_config import (
         apply_print_bill_layout,
+        get_bill_format,
         get_print_slot_settings,
         load_bill_print_settings,
     )
@@ -235,6 +237,9 @@ def save_bills_pdf(
     slot_settings = get_print_slot_settings(base, slot)
     slot_settings["paper_size"] = paper_u
     slot_settings["bill_copies"] = 1
+    if bill_format in ("a6", "a5"):
+        # The Print All dialog's own Bill size, over the button's.
+        slot_settings["bill_format"] = bill_format
     render_settings = apply_print_bill_layout(slot_settings, print_slot_copies=1)
     render_settings["paper_size"] = paper_u
     render_settings["copy_footer_label"] = str(copy_label or "").strip()
@@ -271,7 +276,7 @@ def save_bills_pdf(
     else:
         from bill_templates.classic import render_classic_bill_html_multi
 
-        for chunk in _chunk_sale_ids_for_print(sale_ids, paper_u):
+        for chunk in _chunk_sale_ids_for_print(sale_ids, paper_u, get_bill_format(render_settings)):
             try:
                 contexts = [
                     _load_sale_data(conn, sid, settings_override=render_settings)[1] for sid in chunk
@@ -344,6 +349,9 @@ def _wholesale_pdf(conn, sale_ids: list[int], settings: dict,
     on an A4 Print All, one A5 landscape page each on A5 (core/bill_output)."""
     from core.bill_output import wholesale_invoices_pdf
 
+    # Print All's own paper, not the button's wholesale paper: the shop picked it for this run.
+    paper = str((settings or {}).get("paper_size") or "").strip().upper()
+    settings = {**(settings or {}), "wholesale_paper": "A4" if paper == "A4" else "A5"}
     return wholesale_invoices_pdf(conn, sale_ids, settings, db_path=db_path)
 
 
@@ -366,10 +374,11 @@ def _remove_later(paths) -> None:
     threading.Thread(target=_work, name="ws-invoice-cleanup", daemon=True).start()
 
 
-def _chunk_sale_ids_for_print(sale_ids: list[int], paper: str) -> list[list[int]]:
+def _chunk_sale_ids_for_print(sale_ids: list[int], paper: str,
+                              bill_format: str = "a6") -> list[list[int]]:
     from core.bill_config import print_all_bills_per_page
 
-    per = print_all_bills_per_page(paper)
+    per = print_all_bills_per_page(paper, bill_format)
     ids = [int(x) for x in sale_ids]
     return [ids[i : i + per] for i in range(0, len(ids), per)]
 
@@ -478,6 +487,7 @@ def print_bills_batch(
     settings_override: dict | None = None,
     db_path: str | None = None,
     copy_label: str = "",
+    bill_format: str | None = None,
 ) -> tuple[int, list[str]]:
     """Print many sales bills — same logic as Tk sales_history_actions.
 
@@ -492,6 +502,7 @@ def print_bills_batch(
         )
     from core.bill_config import (
         apply_print_bill_layout,
+        get_bill_format,
         get_print_slot_settings,
         load_bill_print_settings,
     )
@@ -513,6 +524,9 @@ def print_bills_batch(
     slot_settings = get_print_slot_settings(base, slot)
     slot_settings["paper_size"] = paper_u
     slot_settings["bill_copies"] = 1
+    if bill_format in ("a6", "a5"):
+        # The Print All dialog's own Bill size, over the button's.
+        slot_settings["bill_format"] = bill_format
     render_settings = apply_print_bill_layout(slot_settings, print_slot_copies=1)
     render_settings["paper_size"] = paper_u
     render_settings["copy_footer_label"] = str(copy_label or "").strip()
@@ -557,7 +571,7 @@ def print_bills_batch(
         except Exception as exc:
             failures.append(f"Wholesale bills [{', '.join(str(x) for x in chunk[:4])}]: {exc}")
         _remove_later(files)
-    for chunk in _chunk_sale_ids_for_print(sale_ids, paper_u):
+    for chunk in _chunk_sale_ids_for_print(sale_ids, paper_u, get_bill_format(render_settings)):
         tmp_files: list[str] = []
         try:
             contexts = []

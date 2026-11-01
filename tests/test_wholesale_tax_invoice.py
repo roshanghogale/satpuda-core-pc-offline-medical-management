@@ -622,8 +622,14 @@ class TheTaxInvoice(unittest.TestCase):
             self.assertTrue(pdf_path.endswith(".pdf"))
             self.assertEqual((pdf.call_args.kwargs.get("paper_width_mm"),
                               pdf.call_args.kwargs.get("paper_height_mm")), (210.0, 148.0))
+            # The button's own wholesale paper decides (31 Oct 2026); the retail paper
+            # on the same button does not move it.
             bill_output.save_bill_pdf_pages(
-                self.conn, sid, print_slot=1, settings_override={"paper_size": "A4"})
+                self.conn, sid, print_slot=1,
+                settings_override={"paper_size": "A4", "wholesale_paper": "A5"})
+            self.assertEqual(pdf.call_args.kwargs.get("paper_height_mm"), 148.0)
+            bill_output.save_bill_pdf_pages(
+                self.conn, sid, print_slot=1, settings_override={"wholesale_paper": "A4"})
             self.assertEqual(pdf.call_args.kwargs.get("paper_height_mm"), 297.0)
             a6 = bill_output.save_bill_pdf_a6(self.conn, sid)
             self.assertTrue(a6[0].endswith(".html"))

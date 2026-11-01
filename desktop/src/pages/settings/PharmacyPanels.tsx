@@ -41,8 +41,10 @@ function asSizeModes(raw: Opt[] | string[] | undefined): Opt[] {
   return raw as Opt[]
 }
 
-function maxCopiesForPaper(paper: string): number {
+/** Mirrors core/bill_config.max_bill_copies. */
+function maxCopiesForPaper(paper: string, billFormat = 'a6'): number {
   const p = (paper || 'A5').toUpperCase()
+  if (billFormat === 'a5') return p === 'A4' ? 2 : 1
   if (p === 'A6') return 1
   if (p === 'A5') return 2
   return 4
@@ -169,6 +171,7 @@ function PrintSlotEditor({
   shortcut,
   sizeModes,
   opts,
+  isWholesale,
   onPatchSlot,
   onShortcut,
 }: {
@@ -177,25 +180,118 @@ function PrintSlotEditor({
   shortcut: string
   sizeModes: Opt[]
   opts: SettingsBundle['options']
+  isWholesale: boolean
   onPatchSlot: (patch: Record<string, unknown>) => void
   onShortcut: (v: string) => void
 }) {
-  const paper = String(slot.paper_size ?? (n === 1 ? 'A5' : 'A6'))
-  const maxC = maxCopiesForPaper(paper)
+  const billFormat = String(slot.bill_format ?? 'a6') === 'a5' ? 'a5' : 'a6'
+  const savedPaper = String(slot.paper_size ?? (n === 1 ? 'A5' : 'A6'))
+  // An A5 bill prints on A4 (two) or A5 (one); there is no A6 page for it.
+  const paper = billFormat === 'a5' && savedPaper === 'A6' ? 'A5' : savedPaper
+  const maxC = maxCopiesForPaper(paper, billFormat)
   const copies = Math.max(
     1,
     Math.min(maxC, Number(slot.copies ?? (n === 1 ? 2 : 1))),
   )
+  const labelField = (
+    <Field label="Button label">
+      <input
+        className="settings-input"
+        value={String(slot.label ?? `Print Sales ${n}`)}
+        onChange={(e) => onPatchSlot({ label: e.target.value })}
+      />
+    </Field>
+  )
+  const shortcutField = (
+    <Field label="Shortcut">
+      <input
+        className="settings-input"
+        value={shortcut}
+        onChange={(e) => onShortcut(e.target.value)}
+      />
+    </Field>
+  )
+
+  // A wholesale store and a retail store are different shops (owner, 31 Oct 2026): the
+  // wholesale invoice has its own paper, and the retail bill's paper, size and copies
+  // are not shown here, so changing one never moves the other.
+  if (isWholesale) {
+    const wsPaper = String(
+      slot.wholesale_paper ?? (savedPaper === 'A4' ? 'A4' : 'A5'),
+    )
+    return (
+      <Frame title={`Print Sales ${n}`}>
+        <div className="settings-form-row">
+          {labelField}
+          <Field label="Invoice paper">
+            <select
+              className="settings-input"
+              value={wsPaper}
+              onChange={(e) => onPatchSlot({ wholesale_paper: e.target.value })}
+            >
+              {(
+                opts.wholesale_papers ?? [
+                  { value: 'A5', label: 'A5 — one invoice per page' },
+                  { value: 'A4', label: 'A4 — two invoices per sheet' },
+                ]
+              ).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {shortcutField}
+        </div>
+        <Note>
+          The wholesale invoice is A5: one to a page, or two to an A4 sheet. A
+          retail store on this PC keeps its own bill paper and size.
+        </Note>
+      </Frame>
+    )
+  }
+
+  const paperChoices = billFormat === 'a5' ? ['A4', 'A5'] : opts.paper_sizes
+  const paperLabel = (p: string) => {
+    if (billFormat !== 'a5') return p
+    return p === 'A4' ? 'A4 — two A5 bills' : 'A5 — one A5 bill'
+  }
 
   return (
     <Frame title={`Print Sales ${n}`}>
       <div className="settings-form-row">
-        <Field label="Button label">
-          <input
+        {labelField}
+        <Field label="Bill size">
+          <select
             className="settings-input"
-            value={String(slot.label ?? `Print Sales ${n}`)}
-            onChange={(e) => onPatchSlot({ label: e.target.value })}
-          />
+            value={billFormat}
+            onChange={(e) => {
+              const next = e.target.value
+              // To A5 bills: an A6 button moves to A4, two bills to the sheet.
+              const nextPaper =
+                next === 'a5' && savedPaper === 'A6' ? 'A4' : paper
+              const nextMax = maxCopiesForPaper(nextPaper, next)
+              onPatchSlot({
+                bill_format: next,
+                paper_size: nextPaper,
+                copies:
+                  next === 'a5' && nextPaper === 'A4'
+                    ? 2
+                    : Math.min(copies, nextMax),
+              })
+            }}
+          >
+            {(
+              opts.bill_formats ?? [
+                { value: 'a6', label: 'A6 (normal)' },
+                { value: 'a5', label: 'A5 (bigger bill, standard printer)' },
+              ]
+            ).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
         </Field>
         <Field label="Paper">
           <select
@@ -203,16 +299,16 @@ function PrintSlotEditor({
             value={paper}
             onChange={(e) => {
               const nextPaper = e.target.value
-              const nextMax = maxCopiesForPaper(nextPaper)
+              const nextMax = maxCopiesForPaper(nextPaper, billFormat)
               onPatchSlot({
                 paper_size: nextPaper,
                 copies: Math.min(copies, nextMax),
               })
             }}
           >
-            {opts.paper_sizes.map((p) => (
+            {paperChoices.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {paperLabel(p)}
               </option>
             ))}
           </select>
@@ -274,28 +370,24 @@ function PrintSlotEditor({
             ))}
           </select>
         </Field>
-        <Field label="A4 2-copy layout">
-          <select
-            className="settings-input"
-            value={String(slot.a4_two_copy_layout ?? 'side_by_side')}
-            onChange={(e) =>
-              onPatchSlot({ a4_two_copy_layout: e.target.value })
-            }
-          >
-            {opts.a4_two_copy_layouts.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Shortcut">
-          <input
-            className="settings-input"
-            value={shortcut}
-            onChange={(e) => onShortcut(e.target.value)}
-          />
-        </Field>
+        {billFormat === 'a5' ? null : (
+          <Field label="A4 2-copy layout">
+            <select
+              className="settings-input"
+              value={String(slot.a4_two_copy_layout ?? 'side_by_side')}
+              onChange={(e) =>
+                onPatchSlot({ a4_two_copy_layout: e.target.value })
+              }
+            >
+              {opts.a4_two_copy_layouts.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {shortcutField}
         <Field label="Footer style">
           <select
             className="settings-input"
@@ -309,7 +401,9 @@ function PrintSlotEditor({
         </Field>
       </div>
       <Note>
-        Max bill copies for {paper}: {maxC} (A6: 1 · A5: 1–2 · A4: 1–4).
+        {billFormat === 'a5'
+          ? `A5 bill: bigger letters, about 21 medicines a page. Max bill copies for ${paper}: ${maxC} (A5: 1 · A4: 1–2; one copy on A4 goes in the half position). Standard printer only — a dot matrix printer prints its own slip.`
+          : `Max bill copies for ${paper}: ${maxC} (A6: 1 · A5: 1–2 · A4: 1–4).`}
       </Note>
     </Frame>
   )
@@ -1706,6 +1800,39 @@ export function PharmacyPanel(props: Props) {
     return (
       <>
         <PanelTitle>Sales Print Buttons</PanelTitle>
+        {isWholesale ? (
+          <Frame title="Wholesale invoice style">
+            <Field label="Invoice style">
+              <select
+                className="settings-input"
+                value={String(bill.wholesale_invoice_style ?? 'classic')}
+                onChange={(e) =>
+                  setBill((b) => ({
+                    ...b,
+                    wholesale_invoice_style: e.target.value,
+                  }))
+                }
+              >
+                {(
+                  opts.wholesale_invoice_styles ?? [
+                    { value: 'classic', label: 'GST Invoice (as now)' },
+                    { value: 'memo', label: 'Tax Invoice — memo style' },
+                  ]
+                ).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Note>
+              Memo style: M.R.P., Qty., Free, Product, Mfr, Pack, HSN, Exp.,
+              Batch, Disc., Rate, GST%, Amount; GST table, No of items, Gross,
+              Add GST Amount and Net Amt below. MRP, Mfr and Pack come from the
+              medicine in inventory. Same amounts as the GST Invoice.
+            </Note>
+          </Frame>
+        ) : null}
         <Frame title="Print Sales Buttons (Sales Page)">
           <PrintSlotEditor
             n={1}
@@ -1713,6 +1840,7 @@ export function PharmacyPanel(props: Props) {
             shortcut={String(bill.print_slot_1_key ?? 'F7')}
             sizeModes={sizeModes}
             opts={opts}
+            isWholesale={isWholesale}
             onPatchSlot={(patch) => patchSlot('print_slot_1', patch)}
             onShortcut={(v) =>
               setBill((b) => ({ ...b, print_slot_1_key: v }))
@@ -1724,6 +1852,7 @@ export function PharmacyPanel(props: Props) {
             shortcut={String(bill.print_slot_2_key ?? 'F8')}
             sizeModes={sizeModes}
             opts={opts}
+            isWholesale={isWholesale}
             onPatchSlot={(patch) => patchSlot('print_slot_2', patch)}
             onShortcut={(v) =>
               setBill((b) => ({ ...b, print_slot_2_key: v }))
