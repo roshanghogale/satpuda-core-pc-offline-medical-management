@@ -3849,14 +3849,9 @@ def _insert_items(cur, purchase_id: int, items: list, conn=None, supplier_id=Non
                 "UPDATE medicines SET unit=?, stock_qty=stock_qty+?, is_hidden=0 WHERE id=?",
                 (kept_pack or unit_val, stock_delta, med_id),
             )
-        cur.execute("SELECT name FROM medicines WHERE id=?", (med_id,))
-        name_row = cur.fetchone()
-        if name_row and name_row[0]:
-            cur.execute(
-                "UPDATE medicines SET is_hidden=0 "
-                "WHERE UPPER(TRIM(name))=UPPER(TRIM(?)) AND COALESCE(is_hidden, 0)=1",
-                (name_row[0],),
-            )
+        # Only the row this purchase stocked is shown again. Other hidden batches of the same
+        # name stay hidden: they still carry their old figure, and showing them made the stock
+        # "jump" by the old figure on every purchase (Nov 2026).
 
 
 def _insert_items_no_stock(cur, purchase_id: int, items: list, conn=None):

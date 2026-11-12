@@ -510,21 +510,8 @@ def mark_order_received(conn, order_id: int) -> None:
         "UPDATE pending_orders SET status='received' WHERE id=?",
         (int(order_id),),
     )
-    mname = (order.get("medicine_name") or "").strip()
-    pack = (order.get("pack_size") or "").strip()
-    if mname:
-        if pack:
-            cur.execute(
-                "UPDATE medicines SET is_hidden=0 "
-                "WHERE name=? AND COALESCE(unit,'')=? AND COALESCE(stock_qty, 0) > 0",
-                (mname, pack),
-            )
-        else:
-            cur.execute(
-                "UPDATE medicines SET is_hidden=0 "
-                "WHERE name=? AND COALESCE(stock_qty, 0) > 0",
-                (mname,),
-            )
+    # The purchase that brought the stock already showed its own row again. Other hidden rows
+    # of this name stay hidden: they carry old figures (Nov 2026).
     conn.commit()
 
 

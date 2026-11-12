@@ -461,12 +461,9 @@ def _apply_medicines(conn, data: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:
             errors.append(str(exc))
 
-    # Stock import must surface in inventory even if rows were soft-hidden earlier.
-    if has_hidden:
-        cur.execute(
-            "UPDATE medicines SET is_hidden=0 "
-            "WHERE COALESCE(stock_qty,0)>0 AND COALESCE(is_hidden,0)=1"
-        )
+    # The imported rows were shown again above (is_hidden=0 on each). Rows the import did not
+    # touch keep the shop's choice: a hidden row still carries its old figure, and showing every
+    # hidden row with stock made that old stock reappear (Nov 2026).
     conn.commit()
 
     sync_error = ""
