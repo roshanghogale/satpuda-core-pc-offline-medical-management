@@ -148,11 +148,13 @@ def _enqueue_sale_upsert(
     sale_id=None,
     client_uuid=None,
     server_sale_id=0,
+    wholesale=None,
 ):
     """Queue an Online sale create/edit and return (bill_no, sale_id) immediately.
 
     ``server_sale_id`` is the id a failed direct send already gave this new sale; the replay
-    asks the server for that sale before it takes a number.
+    asks the server for that sale before it takes a number. ``wholesale``: a wholesale tax
+    invoice's header, kept in the payload for the replay (retail: None, payload unchanged).
     """
     from datetime import date as _date
 
@@ -249,6 +251,8 @@ def _enqueue_sale_upsert(
         payload["created_at"] = made
     if known_id > 0:
         payload["_sale_id"] = known_id
+    if wholesale:
+        payload["wholesale"] = dict(wholesale)
     row = enqueue(
         collection="sales",
         op="upsert",
@@ -316,6 +320,7 @@ def save_new_bill(conn, customer_id, medicines, discount_pct,
                     discount_rs=discount_rs,
                     bill_date=bill_date,
                     client_uuid=cu,
+                    **({"wholesale": wholesale} if wholesale else {}),
                 )
             except Exception as exc:
                 from core.server_crud import BundleDocumentRejected, SaleRowNotSaved
@@ -368,6 +373,7 @@ def save_new_bill(conn, customer_id, medicines, discount_pct,
             customer_phone=customer_phone or "",
             client_uuid=cu,
             server_sale_id=sent_as,
+            **({"wholesale": wholesale} if wholesale else {}),
         )
 
     ensure_can_mutate()
@@ -848,8 +854,12 @@ def update_existing_bill_online_now(
     previous_due,
     discount_rs=None,
     bill_date=None,
+    wholesale=None,
 ):
-    """Flush worker: apply an Online sale edit to the server now."""
+    """Flush worker: apply an Online sale edit to the server now.
+
+    ``wholesale``: a wholesale tax invoice's header; it and each line's own fields go in
+    the document (core/wholesale_sale.online_sale_fields / online_line_fields). Retail: None."""
     from datetime import date
 
     from core.calc_engine import calc_bill_summary, calc_payment_result
@@ -858,6 +868,7 @@ def update_existing_bill_online_now(
         get_doc, push_bundle, _meta, bump_meta, _device_id, _line_field,
         _line_gst_percent,
     )
+    from core.wholesale_sale import online_line_fields, online_sale_fields
 
     existing = get_doc("sales", int(sale_id)) or {}
     # The store's copy this edit is worked out from, as read. A sale the store then skips is
@@ -976,6 +987,8 @@ def update_existing_bill_online_now(
             # rate a bill was sold at was lost the first time it was edited.
             "gst_percent": _line_gst_percent(m, mp),
             "cost_price": snapshot_sale_cost_price(purchase_rate, mtype, unit),
+            # A wholesale line's free packs, scheme, taxable value... (none on retail)
+            **online_line_fields(m),
         })
 
     med_docs = []
@@ -1026,6 +1039,8 @@ def update_existing_bill_online_now(
         "items": items,
         "customer_name": customer_name or sale.get("customer_name") or "",
         **renumbered,
+        # A wholesale tax invoice's header; none on retail.
+        **online_sale_fields(wholesale),
     })
     sale = bump_meta(sale)
     if cu:
@@ -1158,6 +1173,7 @@ def update_existing_bill(conn, sale_id, medicines, discount_pct,
             customer_phone=customer_phone or "",
             sale_id=sale_id,
             client_uuid=cu or None,
+            **({"wholesale": wholesale} if wholesale else {}),
         )
         return
 

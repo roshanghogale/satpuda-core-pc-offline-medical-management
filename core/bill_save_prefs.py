@@ -34,13 +34,14 @@ def _legacy_pdf_layout_path() -> str:
 
 def _migrate_legacy_files() -> None:
     """One-time import from old .txt files into bill_print_settings.json."""
-    from core.bill_config import DEFAULT_BILL_PRINT_SETTINGS, SETTINGS_PATH, save_bill_print_settings
+    from core.bill_config import DEFAULT_BILL_PRINT_SETTINGS, _bill_settings_path, save_bill_print_settings
     import json
 
     merged = dict(DEFAULT_BILL_PRINT_SETTINGS)
     try:
-        if os.path.isfile(SETTINGS_PATH):
-            with open(SETTINGS_PATH, encoding="utf-8-sig") as fh:
+        settings_path = _bill_settings_path()
+        if os.path.isfile(settings_path):
+            with open(settings_path, encoding="utf-8-sig") as fh:
                 stored = json.load(fh)
             if isinstance(stored, dict):
                 merged.update(stored)

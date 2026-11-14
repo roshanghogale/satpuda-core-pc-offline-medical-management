@@ -29,7 +29,7 @@ CONFIRM_WORD = "DELETE ALL TABLES"
 
 # Settings rows that are shop DATA (they name parties, bills or doctors): always deleted.
 SHOP_DATA_SETTING_PREFIXES = ("regular_meds:", "customer_gst:", "gst_filed:")
-SHOP_DATA_SETTING_NAMES = ("doctor_margin_rules", "doctor_margin_rules_recalc")
+SHOP_DATA_SETTING_NAMES = ("doctor_margin_rules", "doctor_margin_rules_recalc", "doctor_margin_reports")
 
 # Tables a wipe never empties: bookkeeping that makes the store file work, and the rows handled
 # one by one below (settings, the profile).

@@ -1004,12 +1004,94 @@ def _online_shell() -> bool:
         return False
 
 
+def _on_report_copy() -> bool:
+    """An Online PC answering from its copy of the books (core/online_report_copy.py)."""
+    try:
+        from core.online_report_copy import active
+
+        return bool(active())
+    except Exception:
+        return False
+
+
+def _snapshot(conn: sqlite3.Connection) -> dict:
+    ensure_tables(conn)
+    return {c: {int(r["id"]): r for r in _rows(conn, f"SELECT * FROM {c}")} for c in COLLECTIONS}
+
+
+def online_write(conn: sqlite3.Connection, run) -> dict:
+    """An Online PC (owner, 4 Nov 2026): the write is made on the copy of the books, then sent
+    to the server at once -- a new line gets the server's id first, a changed one goes up with
+    its new version, a removed one is deleted there. When the server does not take it, the copy
+    is put back as it was and the error is shown: nothing is kept that the server lacks.
+    Returns {(collection, old id): new id} for the lines made."""
+    from core import server_crud
+
+    before = _snapshot(conn)
+    conn.execute("BEGIN IMMEDIATE")
+    conn.hold = True
+    try:
+        run()
+        after = _snapshot(conn)
+        made: dict = {}
+        for c in COLLECTIONS:
+            for rid in sorted(set(after[c]) - set(before[c])):
+                nid = int(server_crud.allocate_id(c))
+                if nid != rid:
+                    conn.execute(f"UPDATE {c} SET id=? WHERE id=?", (nid, rid))
+                made[(c, rid)] = nid
+        for c in COLLECTIONS:
+            changed = [made.get((c, rid), rid) for rid, r in after[c].items() if before[c].get(rid) != r]
+            docs = [d for d in (build_doc(conn, c, rid) for rid in changed) if d]
+            if docs:
+                server_crud.upsert_docs(c, docs)
+            for rid in sorted(set(before[c]) - set(after[c])):
+                server_crud.delete_entity(c, rid)
+        conn.hold = False
+        conn.execute("COMMIT")
+        return made
+    except BaseException:
+        conn.hold = False
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+
+
 def handle_post(path: str, body: dict, conn) -> Optional[tuple]:
     if not path.startswith("/api/cash/"):
         return None
     if conn is None:
         return 503, {"ok": False, "error": "Database not open"}
     body = body if isinstance(body, dict) else {}
+    if path != "/api/cash/export" and _on_report_copy():
+        # Online: on the copy of the books, sent to the server at once (online_write).
+        try:
+            saved: dict = {}
+            if path == "/api/cash/opening":
+                online_write(conn, lambda: set_opening(conn, body.get("date"), body.get("opening_cash")))
+                return 200, day_report(conn, body.get("date"))
+            if path == "/api/cash/expense":
+                made = online_write(conn, lambda: saved.update(save_expense(conn, body)))
+                sid = int(saved.get("id") or 0)
+                out = day_report(conn, saved.get("day") or body.get("date"))
+                out["saved_id"] = made.get(("cash_expenses", sid), sid)
+                return 200, out
+            if path == "/api/cash/expense/delete":
+                row = conn.execute("SELECT day FROM cash_expenses WHERE id=?", (int(body.get("id") or 0),)).fetchone()
+                online_write(conn, lambda: delete_expense(conn, body.get("id")))
+                return 200, day_report(conn, (row[0] if row else None) or body.get("date"))
+            if path == "/api/cash/close":
+                if body.get("reopen"):
+                    online_write(conn, lambda: reopen_day(conn, body.get("date")))
+                else:
+                    online_write(conn, lambda: close_day(conn, body.get("date"), body.get("counted_cash"),
+                                                         str(body.get("note") or "")))
+                return 200, day_report(conn, body.get("date"))
+        except Exception as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        return None
     if path != "/api/cash/export" and _online_shell():
         # Online the engine's connection is a throwaway :memory: database (desktop_api
         # _open_memory_shell): an opening, an expense or a close typed there "saved",

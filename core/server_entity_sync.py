@@ -2200,16 +2200,27 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                 except Exception as exc:
                     log.warning('sync purchase apply stock %s: %s', purchase_id, exc)
             elif collection == 'suppliers':
+                # An upsert, not INSERT OR REPLACE: the replace dropped the row's other
+                # columns, the supplier's DL numbers among them, and the next push of
+                # that supplier cleared them on the server too (Nov 2026). A document
+                # that carries dl_numbers sets them; one without keeps this PC's.
+                dl = data.get('dl_numbers')
                 cur.execute('''
-                    INSERT OR REPLACE INTO suppliers
-                    (id, name, phone, address, gstin, total_due, total_credit)
-                    VALUES (?,?,?,?,?,?,?)
+                    INSERT INTO suppliers
+                    (id, name, phone, address, gstin, dl_numbers, total_due, total_credit)
+                    VALUES (?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name=excluded.name, phone=excluded.phone, address=excluded.address,
+                        gstin=excluded.gstin,
+                        dl_numbers=COALESCE(excluded.dl_numbers, suppliers.dl_numbers),
+                        total_due=excluded.total_due, total_credit=excluded.total_credit
                 ''', (
                     int(doc_id),
                     data.get('name', ''),
                     data.get('phone'),
                     data.get('address'),
                     data.get('gstin'),
+                    dl if dl not in (None, '') else None,
                     float(data.get('total_due') or 0),
                     float(data.get('total_credit') or 0),
                 ))

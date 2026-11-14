@@ -28,6 +28,16 @@ def _path() -> str:
 
 
 def get_sync_mode() -> str:
+    # A report an Online PC answers from its copy of the books (core/online_report_copy.py)
+    # runs as Offline on that copy, in that request's thread only.
+    try:
+        from core.online_report_copy import mode_override
+
+        forced = mode_override()
+        if forced:
+            return forced
+    except Exception:
+        pass
     try:
         p = _path()
         if os.path.isfile(p):

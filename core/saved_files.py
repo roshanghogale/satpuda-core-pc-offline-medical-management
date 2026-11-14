@@ -127,6 +127,39 @@ def remember(path: str) -> str:
     return path
 
 
+def write_file(path: str, raw: bytes) -> None:
+    """Write `raw` to `path` through <path>.part, so a half-written file never carries the
+    real name.
+
+    A shop's PC (31 Oct 2026): the .part was written, then renaming it failed with
+    "[WinError 5] Access is denied" -- the antivirus still had the new file open to scan
+    it -- and the Doctor Margin PDF never came out. The rename is tried again for a few
+    seconds; if it still fails the file is written under its real name directly."""
+    tmp = path + ".part"
+    with open(tmp, "wb") as fh:
+        fh.write(raw)
+    import time
+
+    for wait in (0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.0):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    with open(path, "wb") as fh:
+        fh.write(raw)
+    remove_quietly(tmp)
+    if os.path.isfile(tmp):
+        remove_later(tmp, delay=30.0)
+
+
+def fallback_dir() -> str:
+    """Where a file goes when the Exports folder refuses it (Windows "Controlled folder
+    access" or an antivirus guarding Documents): <home>\\Satpuda Exports, outside the
+    folders Windows protects."""
+    return os.path.join(os.path.expanduser("~"), "Satpuda Exports")
+
+
 def save_bytes(filename: str, raw: bytes, folder: str = "", *, dated: bool = True) -> str:
     """Write a file into `folder` (the Exports folder by default) under its dated name
     (dated_name), never over an older file."""
@@ -136,10 +169,7 @@ def save_bytes(filename: str, raw: bytes, folder: str = "", *, dated: bool = Tru
     if dated:
         name = dated_name(name)
     path = _unique(os.path.join(target, name))
-    tmp = path + ".part"
-    with open(tmp, "wb") as fh:
-        fh.write(raw)
-    os.replace(tmp, path)
+    write_file(path, raw)
     return remember(path)
 
 
@@ -165,7 +195,12 @@ def save_base64(filename: str, content_base64: str) -> dict[str, Any]:
     try:
         return describe(save_bytes(filename, raw))
     except OSError as exc:
-        return {"ok": False, "error": f"Could not save the file: {exc}"}
+        first = exc
+    try:
+        path = save_bytes(filename, raw, fallback_dir())
+    except OSError:
+        return {"ok": False, "error": f"Could not save the file: {first}"}
+    return describe(path, f"The Exports folder refused the file, so it was saved to:\n{path}")
 
 
 def _allowed(path: str) -> str:

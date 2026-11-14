@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 def _parse_expiry_to_db(raw: str) -> str:
@@ -114,6 +117,36 @@ def _medicine_rates(med: dict[str, Any]) -> dict[str, float]:
         pr = _num(med.get("rate"))
     if pr is not None:
         rates["purchase_rate"] = pr
+    return rates
+
+
+def _wholesale_rates(conn, med: dict[str, Any]) -> dict[str, float]:
+    """A wholesale store's rates for one imported row: those it carries, else Rate A / B / C
+    from the store's margins over its purchase rate, as Purchase offers them ("Fill Rate A/B/C
+    from margins"). Opening stock and stock imports brought every batch in with no Rate A,
+    so every bill line asked for a typed rate (owner, 14 Nov 2026). {} with no purchase rate."""
+    from core.wholesale_rates import _num
+
+    rates = _medicine_rates(med)
+    if (rates.get("rate_a") or 0) > 0:
+        return rates
+    pr = rates.get("purchase_rate")
+    if pr is None:
+        pr = _num(med.get("rate"))
+    if not pr or pr <= 0:
+        return rates
+    try:
+        from core.wholesale_mode import margins, suggested_rates
+
+        tiers = suggested_rates(pr, margins(conn))
+    except Exception as exc:
+        log.warning("wholesale import margins: %s", exc)
+        return rates
+    for tier, value in tiers.items():
+        key = f"rate_{tier.lower()}"
+        if value > 0 and not (rates.get(key) or 0) > 0:
+            rates[key] = value
+    rates["purchase_rate"] = pr
     return rates
 
 
@@ -263,7 +296,7 @@ def _apply_medicines_online(data: dict[str, Any]) -> dict[str, Any]:
             }
             if wholesale:
                 # Top-level keys, as every other wholesale medicine document carries them.
-                doc.update(_medicine_rates(med))
+                doc.update(_wholesale_rates(None, med))
             if existing:
                 doc["id"] = int(existing.get("id") or existing.get("local_id") or 0)
                 doc["local_id"] = doc["id"]
@@ -354,7 +387,7 @@ def _apply_medicines(conn, data: dict[str, Any]) -> dict[str, Any]:
             gst = float(
                 med.get("gst_percent", med.get("gst_pct", 0)) or 0
             )
-            rates = _medicine_rates(med) if rate_cols else {}
+            rates = _wholesale_rates(conn, med) if rate_cols else {}
             rates = {k: v for k, v in rates.items() if k in rate_cols}
             if existing:
                 med_id, _, stored_name = existing

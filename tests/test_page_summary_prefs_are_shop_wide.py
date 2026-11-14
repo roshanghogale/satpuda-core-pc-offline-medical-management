@@ -51,7 +51,7 @@ class TheRow(unittest.TestCase):
         self.assertTrue(pull._shop_wide(NAME))
         self.assertTrue(store_kv_carry._carried(NAME))
         self.assertIn(NAME, schema.SHOP_WIDE_SETTING_NAMES)
-        self.assertEqual(schema._SETTINGS_TRIGGER_VERSION, "v11")
+        self.assertIn(schema._SETTINGS_TRIGGER_VERSION, ("v11", "v12"))  # v12: doctor margin reports
         self.assertIn("of_insert_settings_v10", schema._RETIRED_SETTINGS_TRIGGERS)
         self.assertIn("of_update_settings_v10", schema._RETIRED_SETTINGS_TRIGGERS)
 
@@ -134,8 +134,8 @@ class OfflineFirst(Base):
         schema.ensure_schema(self.conn)                                     # the next start
 
         names = {n for (n,) in self.conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
-        self.assertIn("of_insert_settings_v11", names)
-        self.assertIn("of_update_settings_v11", names)
+        self.assertIn(f"of_insert_settings_{schema._SETTINGS_TRIGGER_VERSION}", names)
+        self.assertIn(f"of_update_settings_{schema._SETTINGS_TRIGGER_VERSION}", names)
         self.assertNotIn("of_insert_settings_v10", names)
         self.assertNotIn("of_update_settings_v10", names)
         self.assertEqual(self.dirty(), ["reorder_default_qty"])             # nothing noted again

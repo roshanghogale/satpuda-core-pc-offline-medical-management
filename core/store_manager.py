@@ -600,7 +600,9 @@ def _init_empty_db(db_path: str):
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     conn = sqlite3.connect(db_path)
     try:
-        initialise(conn)
+        # No profile row: the open store is another shop, and its header would become
+        # this store's (db_setup.initialise, Nov 2026).
+        initialise(conn, seed_profile=False)
         conn.commit()
     finally:
         conn.close()

@@ -21,8 +21,15 @@ def _config_dir() -> str:
     )
 
 
+def _store_file(name: str) -> str:
+    """This setting for the open store (core/store_prefs.py: each store its own, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), name)
+
+
 def load_batch_sort_order() -> str:
-    path = os.path.join(_config_dir(), "sales_batch_sort_order.txt")
+    path = _store_file("sales_batch_sort_order.txt")
     try:
         if os.path.exists(path):
             raw = open(path, encoding="utf-8").read().strip().lower()
@@ -38,7 +45,7 @@ def save_batch_sort_order(order: str) -> None:
     if val not in BATCH_VALUES:
         val = BATCH_OLDEST_FIRST
     os.makedirs(_config_dir(), exist_ok=True)
-    with open(os.path.join(_config_dir(), "sales_batch_sort_order.txt"), "w", encoding="utf-8") as f:
+    with open(_store_file("sales_batch_sort_order.txt"), "w", encoding="utf-8") as f:
         f.write(val)
 
 
@@ -56,7 +63,7 @@ def batch_sort_from_label(label: str) -> str:
 
 
 def load_show_zero_stock_in_sales() -> bool:
-    path = os.path.join(_config_dir(), "sales_show_zero_stock.txt")
+    path = _store_file("sales_show_zero_stock.txt")
     try:
         if os.path.exists(path):
             return open(path, encoding="utf-8").read().strip().lower() in ("1", "true", "yes", "on")
@@ -67,7 +74,7 @@ def load_show_zero_stock_in_sales() -> bool:
 
 def save_show_zero_stock_in_sales(enabled: bool) -> None:
     os.makedirs(_config_dir(), exist_ok=True)
-    with open(os.path.join(_config_dir(), "sales_show_zero_stock.txt"), "w", encoding="utf-8") as f:
+    with open(_store_file("sales_show_zero_stock.txt"), "w", encoding="utf-8") as f:
         f.write("1" if enabled else "0")
 
 

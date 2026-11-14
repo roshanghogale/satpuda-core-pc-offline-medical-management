@@ -28,6 +28,8 @@ import { fetchBusinessMode } from '../../wholesale/mode'
 import '../../styles/interactive-settings.css'
 import { VoicePackPanel } from '../../voice/VoicePackPanel'
 import { LanPanel } from './LanPanel'
+import { ModernCombo } from '../ModernCombo'
+import { lookupPurchaseMedicine, searchPurchaseMedicines } from '../../pagesApi'
 
 /** A box with its label above it (rows of boxes, tool bars). */
 function StackField({
@@ -208,6 +210,71 @@ export function ImportPanel({
   // The labels follow the type: a strip type counts strips and tablets, a
   // bottle counts units and carries a printed pack size.
   const openingMeta = openingLabels(openingDraft.type)
+  // The name box searches the same list as the Purchase page: this shop's own
+  // medicines first, then the master list.
+  const [openingSuggestions, setOpeningSuggestions] = useState<
+    { name: string; source?: string; id?: number }[]
+  >([])
+  const [openingSearching, setOpeningSearching] = useState(false)
+  const openingNameNow = useRef('')
+  openingNameNow.current = openingDraft.name
+
+  useEffect(() => {
+    if (sectionId !== 'opening_stock') return
+    const q = openingDraft.name.trim()
+    const handle = window.setTimeout(async () => {
+      setOpeningSearching(true)
+      try {
+        const sug = await searchPurchaseMedicines(q, 50)
+        setOpeningSuggestions(sug.medicines || [])
+      } catch {
+        /* the box still takes a typed name */
+      } finally {
+        setOpeningSearching(false)
+      }
+    }, 80)
+    return () => window.clearTimeout(handle)
+  }, [sectionId, openingDraft.name])
+
+  /** Fill the row from this shop's last entry of the medicine, else the master
+   *  list - the lookup the Purchase page uses. Qty is the shelf's, never filled. */
+  async function fillOpeningFrom(name: string) {
+    const want = name.trim()
+    if (!want) return
+    try {
+      const res = await lookupPurchaseMedicine(want)
+      if (!res.ok || !res.details) return
+      // Another name typed meanwhile: that one's details win.
+      if (openingNameNow.current.trim().toUpperCase() !== want.toUpperCase()) return
+      const d = res.details
+      const type = d.type || ''
+      const unit = String(d.unit || '')
+      const money = (v: number) => (Number(v) > 0 ? String(v) : '')
+      // Everything that belongs to the medicine comes from it, blank where it has
+      // nothing: the last medicine's batch or rate must not ride along.
+      setOpeningDraft((row) => {
+        const nextType = type || row.type
+        const strip = openingLabels(nextType).strip
+        return {
+          ...row,
+          name: d.name || row.name,
+          type: nextType,
+          pack: strip ? unit.replace(/[^\d.]/g, '') : unit,
+          mrp: money(d.mrp),
+          rate: money(d.rate),
+          gst_percent: Number(d.gst_percent) > 0 ? String(d.gst_percent) : row.gst_percent,
+          manufacturer: d.manufacturer || '',
+          hsn_code: d.hsn_code || '',
+          schedule: d.schedule || '',
+          content_drug: d.content_drug || '',
+          batch_no: d.batch_no || '',
+          expiry_date: d.expiry ? formatExpiryMmYy(d.expiry) : '',
+        }
+      })
+    } catch {
+      /* typed by hand then */
+    }
+  }
 
   /** Park the typed medicine on the list and get ready for the next one. */
   function addOpeningRow() {
@@ -956,17 +1023,46 @@ export function ImportPanel({
               if (next instanceof HTMLInputElement) next.select()
             }}
           >
-            <label className="field opening-span2">
+            <div className="field opening-span2">
               <span className="field-label">Medicine name</span>
-              <input
+              <ModernCombo
                 className="settings-input"
-                ref={openingNameRef}
+                inputRef={openingNameRef}
                 value={openingDraft.name}
-                onChange={(e) =>
-                  setOpeningDraft((d) => ({ ...d, name: e.target.value }))
-                }
+                placeholder="Type to search this shop's medicines and the master list"
+                minChars={0}
+                openOnFocus
+                filterLocal={false}
+                enterPicksHighlight={false}
+                loading={openingSearching}
+                maxVisible={50}
+                listLabel="Medicines"
+                emptyText="No matches - a new name is fine, fill the rest in"
+                items={openingSuggestions.map((m, i) => ({
+                  id: String(m.id ?? `${m.name}-${i}`),
+                  label: m.name,
+                  meta:
+                    m.source === 'master' ? 'Catalogue' : m.source === 'local' ? 'In stock' : undefined,
+                }))}
+                onChange={(v) => setOpeningDraft((d) => ({ ...d, name: v }))}
+                onPick={(it) => {
+                  openingNameNow.current = it.label
+                  void fillOpeningFrom(it.label)
+                }}
+                onEnter={(picked) => {
+                  const typed = openingNameNow.current.trim()
+                  if (!picked && typed) void fillOpeningFrom(typed)
+                  // On to Type, the way Enter walks the rest of the form.
+                  const grid = openingNameRef.current?.closest('.opening-grid')
+                  const boxes = Array.from(
+                    grid?.querySelectorAll<HTMLInputElement>('input, select') || [],
+                  ).filter((el) => !el.disabled)
+                  const next = boxes[boxes.indexOf(openingNameRef.current as HTMLInputElement) + 1]
+                  next?.focus()
+                  if (next instanceof HTMLInputElement) next.select()
+                }}
               />
-            </label>
+            </div>
             <label className="field">
               <span className="field-label">Type</span>
               <input

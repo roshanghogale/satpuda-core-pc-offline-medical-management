@@ -9,7 +9,9 @@ picked before the Bill Date was changed went through.
 
 A batch existed on day D when the earliest date known for it -- its first purchase or the
 day its row was created, whichever is earlier -- is on or before D. A batch with no known
-date passes (old data). Online both halves come from the store:
+date passes (old data), and so does a batch no purchase ever brought in (opening stock, a
+stock import, a medicine added in Inventory): it was on the shelf before it was typed in
+(owner, 14 Nov 2026). Online both halves come from the store:
 
   * created_at from the medicine documents (/api/sync/medicines);
   * a purchase dated on or before D but ENTERED after D (a back-dated purchase) is found
@@ -185,19 +187,24 @@ def _compute_missing_online(
     from core.batch_visibility import _parse_created_date
 
     bought_by_then: set[int] = set()
+    # Batches a purchase brought in after the day. A batch made after the day by no purchase
+    # at all (opening stock, a stock import, Inventory) was on the shelf before it was typed
+    # in, and passes (core.batch_visibility.medicine_existed_as_of, 14 Nov 2026). A purchase
+    # entered on or before the day made its batch on or before it, so the purchases updated
+    # since the day hold every purchase that can have made a batch after it.
+    bought_after: set[int] = set()
     for p in _pull_all("purchases", since=day.isoformat(), deadline=deadline):
         if p.get("is_autosave"):
             continue
         purchased = _parse_created_date(p.get("purchase_date"))
-        if purchased is None or purchased > day:
-            continue
+        into = bought_after if purchased is None or purchased > day else bought_by_then
         for it in p.get("items") or []:
             try:
                 mid = int((it or {}).get("medicine_id") or 0)
             except (TypeError, ValueError):
                 continue
             if mid > 0:
-                bought_by_then.add(mid)
+                into.add(mid)
 
     missing: set[int] = set()
     known: set[int] = set()
@@ -212,7 +219,7 @@ def _compute_missing_online(
         created = _parse_created_date(m.get("created_at"))
         if created is None or created <= day:
             continue
-        if mid not in bought_by_then:
+        if mid in bought_after and mid not in bought_by_then:
             missing.add(mid)
     return frozenset(missing), known
 

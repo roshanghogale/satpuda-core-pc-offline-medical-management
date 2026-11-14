@@ -608,12 +608,18 @@ def save_new_sale_online(
     client_uuid: str = "",
     created_at: str = "",
     known_sale_id: int = 0,
+    wholesale: dict | None = None,
 ) -> tuple[str, int]:
     """Create sale directly on server. Returns (display_bill_no, sale_id).
 
     ``known_sale_id`` is the id an earlier send of this same sale (``client_uuid``) was given
     before that send failed with no answer; ``created_at`` is when the sale was made.
+    ``wholesale``: a wholesale tax invoice's header (core/wholesale_sale.py); it and each
+    line's own fields (the line's ``wholesale`` dict) ride in the document, as the
+    offline-first push sends them (the server keeps them in extra_fields). Retail: None.
     """
+    from core.wholesale_sale import online_line_fields, online_sale_fields
+
     from core.calc_engine import calc_bill_summary, calc_payment_result
     from core.fy_serial import display_sales_bill_no, encode_sales_bill_no, fy_start_year_for_date
     from core import server_api as api
@@ -763,6 +769,8 @@ def save_new_sale_online(
                 # or edit fell back to the medicine's rate on that day.
                 "gst_percent": _line_gst_percent(m, mp),
                 "cost_price": cost_price,
+                # A wholesale line's free packs, scheme, taxable value... (none on retail)
+                **online_line_fields(m),
             }
         )
         # Stock is settled after the loop, once per medicine -- see below.
@@ -848,6 +856,8 @@ def save_new_sale_online(
             # When the sale was made. The PC never sent it, so every PC sale on the server
             # had an empty created_at; the server keeps the first value on later edits.
             "created_at": str(created_at or "").strip() or _now(),
+            # A wholesale tax invoice's header; none on retail.
+            **online_sale_fields(wholesale),
         }
     )
 

@@ -225,9 +225,13 @@ def list_medicine_names(
     limit: int = 40,
     bill_date: Any = None,
     reserved: Optional[dict[str, float]] = None,
+    editing: bool = False,
 ) -> dict[str, Any]:
     """
     Step-1 medicine names (aggregated stock) for two-step picker.
+    ``editing``: an old bill is being edited -- every batch in stock is listed, also one that
+    came in after the bill date (owner, 14 Nov 2026: a shop enters old purchase bills late
+    and adds their medicines to old sale bills). A NEW back-dated bill keeps that check.
     Mirrors classic TwoStepMedicineCombo name list.
     ``reserved`` maps medicine id → qty already on this bill (stock shown is reduced).
     Out-of-stock and expired batches are excluded from the Sales dropdown.
@@ -255,6 +259,7 @@ def list_medicine_names(
                     show_zero=False,
                     as_of=as_of,
                     reserved=reserved,
+                    arrival_check=not editing,
                 )
             }
     except Exception:
@@ -281,7 +286,7 @@ def list_medicine_names(
     if q:
         where.append("name LIKE ?")
         params.append(f"%{q}%")
-    if "created_at" in cols:
+    if "created_at" in cols and not editing:
         # Last: a sub-query per batch (its first purchase), so it runs on the fewest rows.
         where.append(medicine_existed_sql())
         params.append(as_of.isoformat())
@@ -390,8 +395,10 @@ def list_batches_for_name(
     bill_date: Any = None,
     reserved: Optional[dict[str, float]] = None,
     include_zero_stock: bool = False,
+    editing: bool = False,
 ) -> dict[str, Any]:
     """Batches for a medicine name (classic step-2 picker data).
+    ``editing``: as list_medicine_names (an old bill being edited lists every batch in stock).
 
     Expired and out-of-stock (after reserved) batches are hidden unless
     ``include_zero_stock`` is explicitly True.
@@ -414,7 +421,7 @@ def list_batches_for_name(
             from core.online_catalog import batches_for_name
 
             # Catalog returns raw stock; apply reserved + expiry like offline SQLite path.
-            raw = batches_for_name(name, include_zero=True, as_of=as_of)
+            raw = batches_for_name(name, include_zero=True, as_of=as_of, arrival_check=not editing)
             batches: list[dict[str, Any]] = []
             for b in raw:
                 mid = int(b.get("id") or 0)
@@ -457,7 +464,7 @@ def list_batches_for_name(
     params: list[Any] = [name]
     if "is_hidden" in cols:
         where.append("COALESCE(is_hidden,0)=0")
-    if "created_at" in cols:
+    if "created_at" in cols and not editing:
         where.append(medicine_existed_sql())
         params.append(as_of.isoformat())
 
@@ -588,7 +595,9 @@ def build_line(conn, body: dict[str, Any]) -> dict[str, Any]:
 
     # Online too: the catalogue rows carry no created_at, so this used to pass every
     # batch there. core.sale_availability asks the store instead.
-    if not batch_existed_on(conn, medicine_id, bill_date, created_at=med.get("created_at")):
+    # An old bill being edited may take a batch that came in after its date (list_medicine_names).
+    editing = _safe_int(body.get("editing_sale_id")) > 0 or bool(body.get("editing"))
+    if not editing and not batch_existed_on(conn, medicine_id, bill_date, created_at=med.get("created_at")):
         return {
             "ok": False,
             "error": (
@@ -1936,6 +1945,12 @@ def sales_runtime_prefs(conn=None) -> dict[str, Any]:
             if name not in vis:
                 vis[name] = True
         out["column_visibility"] = vis
+        # Settings -> Column Visibility -> "Billing — Medicine Search List".
+        search = dict(get_column_visibility("billing_search") or {})
+        for name, _ in TABLE_COLUMNS.get("billing_search") or []:
+            if name not in search:
+                search[name] = True
+        out["search_column_visibility"] = search
     except Exception:
         pass
     return out
@@ -2959,7 +2974,7 @@ def get_bill_preview(conn, sale_id: int) -> dict[str, Any]:
         slot_settings = get_print_slot_settings(load_bill_print_settings(), 1)
         from core import wholesale_sale
 
-        if wholesale_sale.is_wholesale_sale(conn, sid):
+        if wholesale_sale.is_wholesale_bill(conn, sid):
             paper = wholesale_sale.invoice_paper(slot_settings)
             inv = wholesale_sale.invoice_context(conn, sid)
             from bill_templates.wholesale_invoice import render_wholesale_invoice_html
@@ -3030,7 +3045,30 @@ def get_bill_details(conn, sale_id: int) -> dict[str, Any]:
             bill_no = display_sales_bill_no(doc.get("bill_no") or "") or (
                 doc.get("bill_no") or ""
             )
+            ws_extra: dict[str, Any] = {}
+            if str(doc.get("invoice_mode") or "").strip().lower() == "wholesale":
+                # A tax invoice reads in packs at its rate without GST, with its free packs
+                # and its tax header -- as the Offline answer below (core/wholesale_sale.py
+                # reads the bill from the server Online).
+                from core import wholesale_sale
+
+                ws_online = wholesale_sale.load_sale(conn, sid)
+                if ws_online.get("ok"):
+                    items = [
+                        {"name": it["name"], "batch": it["batch"], "type": it["type"],
+                         "qty": float(it["qty"]), "free": float(it["free"]),
+                         "rate": float(it["rate"]),
+                         "gst_percent": float(it["gst_percent"]),
+                         "taxable": float(it["taxable"]), "amount": float(it["amount"])}
+                        for it in ws_online["items"]
+                    ]
+                    ws_extra = {k: ws_online[k] for k in (
+                        "buyer_gstin", "buyer_dl", "place_of_supply", "due_date", "transport",
+                        "lr_no", "eway_bill_no", "taxable_total", "cgst_total", "sgst_total",
+                        "igst_total")}
+                    ws_extra["invoice_mode"] = "wholesale"
             return {
+                **ws_extra,
                 "ok": True,
                 "sale_id": sid,
                 "bill_no": bill_no,

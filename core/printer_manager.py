@@ -91,7 +91,11 @@ def _config_path() -> str:
             'config',
         )
     os.makedirs(base, exist_ok=True)
-    return os.path.join(base, 'printer_settings.json')
+    # The open store's own printers (core/store_prefs.py, Nov 2026): a wholesale invoice
+    # and a retail slip often go to different printers on one PC.
+    from core.store_prefs import store_file
+
+    return store_file(base, 'printer_settings.json')
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────

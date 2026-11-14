@@ -21,12 +21,19 @@ def _config_dir() -> str:
     )
 
 
+def _store_file(name: str) -> str:
+    """This setting for the open store (core/store_prefs.py: each store its own, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), name)
+
+
 def _payment_enabled_path() -> str:
-    return os.path.join(_config_dir(), "sales_payment_mode_enabled.txt")
+    return _store_file("sales_payment_mode_enabled.txt")
 
 
 def _payment_position_path() -> str:
-    return os.path.join(_config_dir(), "sales_payment_mode_position.txt")
+    return _store_file("sales_payment_mode_position.txt")
 
 
 def load_payment_mode_enabled() -> bool:

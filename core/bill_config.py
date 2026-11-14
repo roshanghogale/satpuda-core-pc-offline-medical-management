@@ -8,18 +8,24 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 
-def _bill_settings_path() -> str:
+def _pc_settings_dir() -> str:
     if getattr(sys, 'frozen', False):
-        base = os.path.join(
+        return os.path.join(
             os.environ.get('LOCALAPPDATA', os.path.expanduser('~')),
             'VeterinaryApp',
         )
-    else:
-        base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config')
-    return os.path.join(base, 'bill_print_settings.json')
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config')
 
 
-SETTINGS_PATH = _bill_settings_path()
+def _bill_settings_path() -> str:
+    """The open store's own bill print settings (core/store_prefs.py, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_pc_settings_dir(), 'bill_print_settings.json')
+
+
+# The PC's file from before each store had its own (the first copy of every store).
+SETTINGS_PATH = os.path.join(_pc_settings_dir(), 'bill_print_settings.json')
 
 DEFAULT_BILL_PRINT_SETTINGS = {
     "template": "classic",
@@ -396,9 +402,10 @@ class BillContext:
 
 def load_bill_print_settings() -> Dict[str, Any]:
     settings = dict(DEFAULT_BILL_PRINT_SETTINGS)
+    path = _bill_settings_path()
     try:
-        if os.path.isfile(SETTINGS_PATH):
-            with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as fh:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8-sig") as fh:
                 stored = json.load(fh)
             if isinstance(stored, dict):
                 settings.update(stored)
@@ -454,7 +461,7 @@ def load_bill_print_settings() -> Dict[str, Any]:
         if not settings.get("recovery_wish_off_migrated"):
             settings["show_recovery_wish"] = False
             settings["recovery_wish_off_migrated"] = True
-            if os.path.isfile(SETTINGS_PATH):
+            if os.path.isfile(path):
                 try:
                     save_bill_print_settings(settings)
                 except Exception:

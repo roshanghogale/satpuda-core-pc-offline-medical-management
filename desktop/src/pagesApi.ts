@@ -784,6 +784,8 @@ export function fetchMedicineNames(
     bill_date?: string
     limit?: number
     reserved?: Record<string, number>
+    /** An old bill being edited: every batch in stock, also one that came in after its date. */
+    editing?: boolean
   } = {},
 ) {
   return getJson<{ names: MedicineNameRow[] }>(
@@ -792,6 +794,7 @@ export function fetchMedicineNames(
       bill_date: opts.bill_date,
       limit: opts.limit ?? 40,
       reserved: opts.reserved ? JSON.stringify(opts.reserved) : undefined,
+      editing: opts.editing ? '1' : undefined,
     })}`,
   )
 }
@@ -838,6 +841,8 @@ export function fetchMedicineBatches(
   opts: {
     bill_date?: string
     reserved?: Record<string, number>
+    /** As fetchMedicineNames. */
+    editing?: boolean
   } = {},
 ) {
   return getJson<{ name: string; batches: MedicineBatch[]; as_of?: string }>(
@@ -845,6 +850,7 @@ export function fetchMedicineBatches(
       name,
       bill_date: opts.bill_date,
       reserved: opts.reserved ? JSON.stringify(opts.reserved) : undefined,
+      editing: opts.editing ? '1' : undefined,
     })}`,
   )
 }
@@ -897,6 +903,8 @@ export function buildSalesLine(body: {
   reserved?: Record<string, number>
   /** A line already on the bill keeps the GST % it was sold at. */
   gst_percent?: number
+  /** The bill being edited: a batch that came in after its date may still be added. */
+  editing_sale_id?: number | null
 }) {
   return postJson<{
     ok: boolean
@@ -958,6 +966,8 @@ export type SalesRuntimePrefs = {
   billing_margin_cost_with_gst?: boolean
   show_location?: boolean
   column_visibility?: Record<string, boolean>
+  /** Columns of the medicine search list (Stock, MRP, Pack, Schedule). */
+  search_column_visibility?: Record<string, boolean>
   upi_qr_enabled: boolean
   upi_id: string
   upi_qr_amount_mode: string

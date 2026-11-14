@@ -12,19 +12,25 @@ VALID_HISTORY_SCOPES = frozenset({HISTORY_SCOPE_CURRENT_FY, HISTORY_SCOPE_ALL})
 DEFAULT_HISTORY_SCOPE = HISTORY_SCOPE_CURRENT_FY
 
 
-def _config_path() -> str:
+def _config_dir() -> str:
     if getattr(sys, "frozen", False):
         base = os.path.join(
             os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
             "VeterinaryApp",
         )
         os.makedirs(base, exist_ok=True)
-        return os.path.join(base, "history_scope.txt")
+        return base
     return os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "config",
-        "history_scope.txt",
     )
+
+
+def _config_path() -> str:
+    """The open store's own history scope (core/store_prefs.py, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), "history_scope.txt")
 
 
 def load_history_scope() -> str:

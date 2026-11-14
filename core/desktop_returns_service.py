@@ -770,6 +770,13 @@ def load_sales_bill_for_return(conn, sale_id: int) -> dict[str, Any]:
                 "previous_due": float(cust_due),
                 "previous_credit": float(cust_credit),
                 "items": items,
+                # "wholesale" for a tax invoice, as Offline (the server keeps the bill's
+                # invoice_mode in its extra_fields): the Returns page counts in strips.
+                "invoice_mode": (
+                    "wholesale"
+                    if str(doc.get("invoice_mode") or "").strip().lower() == "wholesale"
+                    else ""
+                ),
             }
         except Exception as exc:
             return {"ok": False, "error": str(exc) or "Online bill load failed."}

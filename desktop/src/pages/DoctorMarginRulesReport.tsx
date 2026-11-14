@@ -17,6 +17,7 @@ import { getApiBase } from '../api'
 import { todayLocal } from '../localDate'
 import { saveFileAndShow, showSavedFile } from '../savedFiles'
 import { TypePicker } from './DoctorMarginDialog'
+import { DmScreen } from './DoctorMarginScreen'
 import { DoctorMarginRulesEditor } from './DoctorMarginRulesEditor'
 import '../styles/doctor-margin.css'
 import '../styles/doctor-margin-rules.css'
@@ -184,10 +185,9 @@ type Props = {
   to: string
   onDates: (from: string, to: string) => void
   onClose: () => void
-  onBack?: () => void
 }
 
-export function DoctorMarginRulesReport({ modeSwitch, doctors, online, from, to, onDates, onClose, onBack }: Props) {
+export function DoctorMarginRulesReport({ modeSwitch, doctors, online, from, to, onDates, onClose }: Props) {
   const dmrSummary = usePageSummary('doctor_margin_rules')
   const [picked, setPicked] = useState<string[]>(doctors)
   const [rateBasis, setRateBasis] = useState<RateBasis>('')
@@ -319,33 +319,40 @@ export function DoctorMarginRulesReport({ modeSwitch, doctors, online, from, to,
   const cannot = Boolean(busy) || Boolean(problem) || !report || !anyLines || online
   let shownLeft = PREVIEW_ROWS
 
+  const foot = (
+    <>
+    <span className="dm-foot-gap" />
+    <label className="dm-print-to">
+      <span className="dm-label">Printer</span>
+      <select className="settings-input" value={printTo} onChange={(e) => setPrintTo(e.target.value as '' | 'dot_matrix' | 'printer')}>
+        <option value="">As set in Settings</option>
+        <option value="printer">Normal printer</option>
+        <option value="dot_matrix">Dot matrix</option>
+      </select>
+    </label>
+    <button type="button" className="btn btn-primary" disabled={cannot} onClick={() => void exportAs('xlsx')}>
+      {busy === 'xlsx' ? 'Saving…' : 'Excel'}
+    </button>
+    <button type="button" className="btn btn-neutral" disabled={cannot} onClick={() => void exportAs('pdf')}>
+      {busy === 'pdf' ? 'Saving…' : 'PDF'}
+    </button>
+    <button type="button" className="btn btn-neutral" disabled={cannot} onClick={() => void exportAs('csv')}>
+      {busy === 'csv' ? 'Saving…' : 'CSV'}
+    </button>
+    <button type="button" className="btn btn-neutral" disabled={cannot} onClick={() => void exportAs('print')}>
+      {busy === 'print' ? 'Printing…' : 'Print'}
+    </button>
+    </>
+  )
+
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="modal-card dm-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Doctor Margin Report"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && !rulesOpen) onClose()
-        }}
-      >
-        <div className="modal-head">
-          <h2>Doctor Margin Report</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </div>
-        <div className="modal-body dm-body">
+    <DmScreen tabs={modeSwitch} onClose={onClose} foot={foot}>
           {online ? (
             <p className="page-error">
-              This report reads this PC's own books. An Online store's bills are on the server: use Sales History →
-              Export on the web.
+              This PC is Online: the reports use a copy of the shop's books on this PC, made once (a few minutes on a big shop) and kept up to date by itself. It is being made now — close this and open the report again in a minute.
             </p>
           ) : null}
           <div className="dm-filters">
-            {modeSwitch}
             <div className="dm-field">
               <span className="dm-label">From</span>
               <input type="date" className="settings-input" value={from} onChange={(e) => onDates(e.target.value, to)} />
@@ -762,38 +769,6 @@ export function DoctorMarginRulesReport({ modeSwitch, doctors, online, from, to,
               <p className="dm-empty">Loading…</p>
             ) : null}
           </div>
-        </div>
-        <div className="modal-foot dm-foot">
-          {onBack ? (
-            <button type="button" className="btn btn-neutral" onClick={onBack}>
-              Back
-            </button>
-          ) : null}
-          <button type="button" className="btn btn-neutral" onClick={onClose}>
-            Cancel
-          </button>
-          <span className="dm-foot-gap" />
-          <label className="dm-print-to">
-            <span className="dm-label">Printer</span>
-            <select className="settings-input" value={printTo} onChange={(e) => setPrintTo(e.target.value as '' | 'dot_matrix' | 'printer')}>
-              <option value="">As set in Settings</option>
-              <option value="printer">Normal printer</option>
-              <option value="dot_matrix">Dot matrix</option>
-            </select>
-          </label>
-          <button type="button" className="btn btn-primary" disabled={cannot} onClick={() => void exportAs('xlsx')}>
-            {busy === 'xlsx' ? 'Saving…' : 'Excel'}
-          </button>
-          <button type="button" className="btn btn-neutral" disabled={cannot} onClick={() => void exportAs('pdf')}>
-            {busy === 'pdf' ? 'Saving…' : 'PDF'}
-          </button>
-          <button type="button" className="btn btn-neutral" disabled={cannot} onClick={() => void exportAs('csv')}>
-            {busy === 'csv' ? 'Saving…' : 'CSV'}
-          </button>
-          <button type="button" className="btn btn-neutral" disabled={cannot} onClick={() => void exportAs('print')}>
-            {busy === 'print' ? 'Printing…' : 'Print'}
-          </button>
-        </div>
         {rulesOpen ? (
           <DoctorMarginRulesEditor
             onClose={() => setRulesOpen(false)}
@@ -805,7 +780,6 @@ export function DoctorMarginRulesReport({ modeSwitch, doctors, online, from, to,
             }}
           />
         ) : null}
-      </div>
-    </div>
+    </DmScreen>
   )
 }

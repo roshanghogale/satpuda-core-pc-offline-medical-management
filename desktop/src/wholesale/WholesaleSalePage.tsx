@@ -1270,6 +1270,7 @@ export function WholesaleSalePage({
               onEmptyEnter={() => focusNav(NO.overallDisc)}
               inputRef={medRef}
               hideMrp
+              editing={Boolean(form.editingSaleId)}
             />
           </Field>
           <Field label="Batch">

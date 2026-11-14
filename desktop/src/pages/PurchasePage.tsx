@@ -2583,7 +2583,8 @@ export function PurchasePage({
 
   /** Settings -> Layout & Lists -> Column Visibility -> "Purchase — Items List".
    *  These ticks were saved and read back and nothing on this screen had ever
-   *  consulted them, so the table drew all fifteen columns whatever was set. */
+   *  consulted them, so the table drew all fifteen columns whatever was set.
+   *  Pack (the line's pack size) since 4 Nov 2026. */
   const colOn = (key: string) => {
     const vis = prefs?.column_visibility
     if (!vis || !(key in vis)) return true
@@ -2595,6 +2596,7 @@ export function PurchasePage({
     batch: colOn('Batch'),
     expiry: colOn('Expiry'),
     qty: colOn('Qty'),
+    pack: colOn('Pack'),
     hsn: colOn('HSN'),
     schedule: colOn('Schedule'),
     free: colOn('Free'),
@@ -3475,6 +3477,7 @@ export function PurchasePage({
                 {showCol.batch ? <th>Batch</th> : null}
                 {showCol.expiry ? <th>Expiry</th> : null}
                 {showCol.qty ? <th className="numsm">Qty</th> : null}
+                {showCol.pack ? <th>Pack</th> : null}
                 {showCol.hsn ? <th>HSN</th> : null}
                 {showCol.schedule ? <th>Sch.</th> : null}
                 {showCol.free ? <th className="numsm">Free</th> : null}
@@ -3599,6 +3602,9 @@ export function PurchasePage({
                         ) : null}
                       </td>
                     ) : null}
+                    {showCol.pack ? (
+                      <td className="mono">{String(it.pack || '').trim() || '—'}</td>
+                    ) : null}
                     {showCol.hsn ? (
                       <td {...checkCell(it, 'hsn_code', 'mono')}>{it.hsn || '—'}</td>
                     ) : null}
@@ -3681,6 +3687,7 @@ export function PurchasePage({
                     ...(showCol.batch ? ['batch'] : []),
                     ...(showCol.expiry ? ['expiry'] : []),
                     ...(showCol.qty ? ['qty'] : []),
+                    ...(showCol.pack ? ['pack'] : []),
                     ...(showCol.hsn ? ['hsn'] : []),
                     ...(showCol.schedule ? ['schedule'] : []),
                     ...(showCol.free ? ['free'] : []),

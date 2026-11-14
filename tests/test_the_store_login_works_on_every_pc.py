@@ -190,7 +190,7 @@ class OfflineFirst(Base):
         a = _Pc(self)
         names = {n for (n,) in a.conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
         self.assertIn(f"of_insert_settings_{schema._SETTINGS_TRIGGER_VERSION}", names)
-        self.assertEqual(schema._SETTINGS_TRIGGER_VERSION, "v11")
+        self.assertIn(schema._SETTINGS_TRIGGER_VERSION, ("v11", "v12"))  # v12: doctor margin reports
         self.assertNotIn("of_insert_settings_v10", names)
 
 

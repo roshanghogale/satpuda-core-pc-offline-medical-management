@@ -22,8 +22,15 @@ def _config_dir() -> str:
     )
 
 
+def _store_file(name: str) -> str:
+    """This setting for the open store (core/store_prefs.py: each store its own, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), name)
+
+
 def _days_path() -> str:
-    return os.path.join(_config_dir(), "sales_return_lookup_days.txt")
+    return _store_file("sales_return_lookup_days.txt")
 
 
 def load_sales_return_lookup_days() -> int:

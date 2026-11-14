@@ -1,0 +1,625 @@
+/* Doctor Margin Report by saved reports (3 Nov 2026): doctor list | the doctor's report tabs and
+ * table; the New report box (steps | a live "this report" panel). Theme variables only; sizes
+ * divided by the Appearance zoom like .dm-card. */
+
+/* The Doctor reports screen: the doctor list and the report pane scroll on their own, the screen
+ * body does not. */
+.dm-screen-body.dms-body {
+  overflow: hidden;
+}
+.dms-body .dms-main {
+  min-height: 0;
+}
+/* The filters in one row: doctor, dates, quick picks, then New report and the gear on the right. */
+.dms-body > .dm-filters {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+}
+.dms-body > .dm-filters > .dm-field {
+  flex: 0 0 auto;
+}
+.dms-body > .dm-filters > .dm-field > select.settings-input {
+  width: 230px;
+}
+.dms-body > .dm-filters > .dm-field > input[type='date'] {
+  width: 150px;
+}
+.dms-body > .dm-filters > .dms-bar-acts {
+  margin-left: auto;
+}
+.dms-small {
+  font-size: 11px;
+}
+.dms-bar-acts .dm-quick {
+  flex-wrap: nowrap;
+}
+
+.dms-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px 16px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+}
+
+.dms-main {
+  flex: 1 1 auto;
+  min-height: 320px;
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+@media (max-width: 860px) {
+  .dms-main {
+    grid-template-columns: 1fr;
+  }
+}
+.dms-docs {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border-right: 1px solid var(--border);
+  background: var(--surface-alt);
+  overflow-y: auto;
+}
+.dms-docs-h {
+  padding: 2px 8px 4px;
+}
+.dms-doc {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.dms-doc:hover {
+  background: var(--surface);
+}
+.dms-doc.on {
+  background: var(--surface);
+  border-color: var(--primary);
+}
+.dms-doc-n {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dms-doc-m {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.dms-doc-m b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dms-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+  overflow-y: auto;
+}
+.dms-pane > * {
+  flex-shrink: 0;
+}
+.dms-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.dms-pane-head h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.dms-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dms-tab {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 170px;
+  max-width: 260px;
+  text-align: left;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.dms-tab.on {
+  border-color: var(--primary);
+  box-shadow: inset 0 -3px 0 var(--primary);
+}
+.dms-tab-n {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.dms-tab-m {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.dms-tab-m b {
+  font-variant-numeric: tabular-nums;
+}
+.dms-tab-add {
+  justify-content: center;
+  align-items: center;
+  border-style: dashed;
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 12px;
+  min-width: 150px;
+}
+.dms-kind {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 0 7px;
+  border-radius: 20px;
+  white-space: nowrap;
+  margin-right: 6px;
+}
+.dms-kind.meds {
+  color: #a3500d;
+  background: color-mix(in srgb, #d97a1f 16%, transparent);
+}
+.dms-kind.types {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+.dms-kind.all {
+  color: #23743a;
+  background: color-mix(in srgb, #2e9b4e 16%, transparent);
+}
+.dms-repbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+}
+.dms-rule {
+  font-size: 12.5px;
+  min-width: 0;
+}
+.dms-repbar-acts {
+  display: flex;
+  gap: 6px;
+}
+.dms-danger {
+  color: var(--danger, #b3261e);
+}
+.dm-cards.dms-stats {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+.dms-stats .dms-hl {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-border);
+}
+.dms-showrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 18px;
+}
+.dms-seg-auto {
+  width: auto;
+}
+.dms-out {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dms-out-btns {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.dms-out-btns .btn-sm {
+  height: 28px;
+}
+tr.dms-head td {
+  font-weight: 700;
+  background: var(--surface-alt);
+}
+tr.dms-sub td {
+  font-weight: 600;
+  border-top: 1px solid var(--border-strong);
+}
+tr.dms-total td {
+  font-weight: 700;
+  background: var(--accent-soft);
+}
+tr.dms-click {
+  cursor: pointer;
+}
+td.dms-neg {
+  color: var(--danger, #b3261e);
+}
+.dms-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--surface-alt);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+}
+
+/* ── the New report box ─────────────────────────────────────────────────────────────── */
+/* It fills the Doctor Margin screen (no popup), the main menu stays above it. */
+.dm-screen .modal-backdrop.dms-wiz-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  padding: 0;
+  background: var(--bg);
+}
+.modal-card.dms-wiz {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.dms-wiz .modal-head {
+  border-radius: 0;
+}
+.dms-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+.dms-steps button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.dms-steps button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.dms-steps button.on {
+  color: var(--text-primary);
+  font-weight: 700;
+  border-bottom-color: var(--primary);
+}
+.dms-step-n {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--border-strong);
+  color: var(--text-primary);
+}
+.dms-steps button.on .dms-step-n,
+.dms-steps button.done .dms-step-n {
+  background: var(--primary);
+  color: #fff;
+}
+.dms-wiz-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+@media (max-width: 900px) {
+  .dms-wiz-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.dms-wiz-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  min-width: 0;
+}
+.dms-wiz-body > *,
+.dms-side > * {
+  flex-shrink: 0;
+}
+.dms-q {
+  margin: 0;
+  font-size: 17px;
+}
+.dms-q-sm {
+  font-size: 14px;
+  margin-top: 6px;
+}
+.dms-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+}
+.dms-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  cursor: pointer;
+  background: var(--surface);
+  font-size: 13px;
+}
+.dms-check small {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+.dms-check.on {
+  border-color: var(--primary);
+  background: var(--accent-soft);
+}
+.dms-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+.dms-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.dms-choice.big {
+  padding: 16px;
+}
+.dms-choice b {
+  font-size: 14px;
+}
+.dms-choice.big b {
+  font-size: 16px;
+}
+.dms-choice small {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.dms-choice.on {
+  border-color: var(--primary);
+  background: var(--accent-soft);
+}
+.dms-filterrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.settings-input.dms-find {
+  flex: 1 1 240px;
+  max-width: 380px;
+  height: 30px;
+}
+.dms-fchip {
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.dms-fchip.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.dms-medgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+}
+.dms-med {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  padding: 6px 9px;
+  cursor: pointer;
+  min-width: 0;
+}
+.dms-med b {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dms-med small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.dms-med.on {
+  border-color: var(--primary);
+  background: var(--accent-soft);
+}
+.dms-med.on b::before {
+  content: '✓ ';
+  color: var(--primary);
+}
+.dms-med.out.on {
+  border-color: var(--danger, #b3261e);
+  background: color-mix(in srgb, var(--danger, #b3261e) 10%, var(--surface));
+}
+.dms-med.out.on b {
+  text-decoration: line-through;
+}
+.dms-med.out.on b::before {
+  content: '✕ ';
+  color: var(--danger, #b3261e);
+}
+.dms-valrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.dms-name {
+  flex: 1 1 280px;
+  max-width: 460px;
+}
+.dms-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-left: 1px solid var(--border);
+  background: var(--surface-alt);
+  overflow-y: auto;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .dms-side {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+.dms-side-b {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.dms-pitem {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 3px 3px 3px 8px;
+  font-size: 12px;
+}
+.dms-pitem span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dms-pitem select {
+  max-width: 110px;
+  font-size: 11.5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: inherit;
+}
+.dms-pitem.out span {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.dms-x {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.dms-x:hover {
+  background: var(--border);
+}
+.dms-prow {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 4px 8px;
+}
+.dms-prow.on {
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.dms-prow b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Select all / Leave out all, above a list of medicines or types. */
+.dms-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.dms-bulk > .muted {
+  font-size: 12px;
+  margin-right: auto;
+}
+.dms-q-note {
+  font-size: 12px;
+  font-weight: 500;
+}
+.dms-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0 2px;
+}
+.dms-more .muted {
+  font-size: 12px;
+}

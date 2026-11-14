@@ -72,6 +72,16 @@ def _is_online() -> bool:
         return False
 
 
+def _reading_copy() -> bool:
+    """An Online PC answering from its copy of the books (core/online_report_copy.py)."""
+    try:
+        from core.online_report_copy import active
+
+        return bool(active())
+    except Exception:
+        return False
+
+
 def _flag_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     out = {k: 0 for k in dmr.FLAG_TEXT}
     for r in rows:
@@ -94,13 +104,27 @@ def by_product(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
+def _server_report(f: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """An Online store: the server's report by rules (the web's and the phone's), worked out
+    with the store's whole rules history and every PC's Recalculate runs -- the same steps as
+    below, over the server's books. A PC's own saved lines are not there to read."""
+    import urllib.parse
+
+    from core import doctor_margin_online as dmo
+
+    if body.get("recalculate"):
+        raise ReportError("On an Online store, Recalculate period is done from the web "
+                          "(Sales History > Doctor Margin) or an Offline-first PC.")
+    q = urllib.parse.urlencode({"from": f["from"], "to": f["to"], "doctors": ",".join(f["doctors"]),
+                                "rate_basis": f["rate_basis"], "view": f["view"]})
+    data = dmo._get(f"/api/store/reports/doctor-margin/by-rules?{q}")
+    return {"ok": True, **data, "filters": {**f, **(data.get("filters") or {})}}
+
+
 def build_report(conn, body: dict[str, Any]) -> dict[str, Any]:
-    if _is_online():
-        raise ReportError(
-            "The Doctor Margin Report reads this PC's own books; an Online store's bills are "
-            "on the server (Sales History on the web)."
-        )
     f = parse_filters(body)
+    if _is_online() or _reading_copy():
+        return _server_report(f, body)
     if body.get("recalculate"):
         done = store.recalculate(conn, f["from"], f["to"])
         sync = {"recalculated": True, **done}
@@ -509,19 +533,36 @@ def _dot_matrix_sections(title: str, bl: list[tuple]) -> list[tuple[str, list, l
 
 
 def export_report(conn, body: dict[str, Any]) -> dict[str, Any]:
-    import base64
-
-    from core.doctor_margin_report import _pdf_bytes
-
     rep = build_report(conn, body)
     if not has_lines(rep):
         return {"ok": False, "error": "No doctor margin in this period for these doctors."}
     f = rep["filters"]
-    title = "Doctor Margin Report"
-    period = f"From {_dmy(f['from'], '/')} To {_dmy(f['to'], '/')}"
-    heads = header_lines(rep)
-    bl = blocks(rep)
-    base = f"doctor_margin_{f['view']}_{f['from']}_{f['to']}"
+    out = deliver_blocks(conn, body, "Doctor Margin Report", f"From {_dmy(f['from'], '/')} To {_dmy(f['to'], '/')}",
+                         header_lines(rep), blocks(rep), f"doctor_margin_{f['view']}_{f['from']}_{f['to']}")
+    if out.get("content_base64"):
+        out.update(row_count=len(rep["rows"]) + len(rep["sales"]["rows"]), totals=rep["totals"],
+                   grand=rep["grand"]["totals"])
+    return out
+
+
+def deliver_blocks(conn, body: dict[str, Any], title: str, period: str, heads, bl: list[tuple], base: str,
+                   *, page_per_doctor: bool = False) -> dict[str, Any]:
+    """Stacked blocks (see blocks()) as a file (format xlsx | csv | pdf | html, base64) or on paper
+    (format print: the dot matrix A4 horizontal, or the printer with a PDF copy kept).
+    page_per_doctor: the PDF / paper starts every ('doctor', ..) block after the first on a new page."""
+    import base64
+
+    from core.doctor_margin_report import _pdf_bytes
+
+    def html() -> str:
+        page = report_html(title, heads, bl, _shop(conn), period)
+        if page_per_doctor:
+            first = page.find("<h3 class=doc>")
+            if first >= 0:
+                cut = first + len("<h3 class=doc>")
+                page = page[:cut] + page[cut:].replace("<h3 class=doc>", "<h3 class=doc style='break-before:page'>")
+        return page
+
     fmt = str(body.get("format") or "xlsx").strip().lower()
     if fmt == "excel":
         fmt = "xlsx"
@@ -547,7 +588,7 @@ def export_report(conn, body: dict[str, Any]) -> dict[str, Any]:
         from core import saved_files
         from core.desktop_export_service import print_pdf_on_printer
 
-        payload, ext = _pdf_bytes(report_html(title, heads, bl, _shop(conn), period))
+        payload, ext = _pdf_bytes(html())
         if ext != "pdf":
             return {"ok": False, "printed": False, "error": "PDF could not be made for printing. Install Edge or Chrome."}
         path = saved_files.save_bytes(f"{base}.pdf", payload)
@@ -564,13 +605,11 @@ def export_report(conn, body: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "openpyxl not installed for Excel export."}
         mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     elif fmt == "pdf":
-        payload, fmt = _pdf_bytes(report_html(title, heads, bl, _shop(conn), period))
+        payload, fmt = _pdf_bytes(html())
         mime = "application/pdf" if fmt == "pdf" else "text/html"
     elif fmt == "html":  # the PDF's page itself (tests, a look before printing)
-        payload, mime = report_html(title, heads, bl, _shop(conn), period).encode("utf-8"), "text/html"
+        payload, mime = html().encode("utf-8"), "text/html"
     else:
         return {"ok": False, "error": f"Unknown export format: {fmt}"}
     return {"ok": True, "filename": f"{base}.{fmt}", "mime": mime, "format": fmt,
-            "content_base64": base64.b64encode(payload).decode("ascii"),
-            "row_count": len(rep["rows"]) + len(rep["sales"]["rows"]),
-            "totals": rep["totals"], "grand": rep["grand"]["totals"]}
+            "content_base64": base64.b64encode(payload).decode("ascii")}

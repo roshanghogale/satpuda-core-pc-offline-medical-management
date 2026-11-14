@@ -51,8 +51,85 @@ def rate_select_sql(conn, alias: str = "pi") -> str:
     return "".join(f", {alias}.{c}" if c in have else ", NULL" for c in RATE_KEYS)
 
 
+def _online() -> bool:
+    try:
+        from core.sync_prefs import is_online_mode
+
+        return bool(is_online_mode())
+    except Exception:
+        return False
+
+
+def _rates_of(doc: Any) -> dict[str, Any] | None:
+    if not isinstance(doc, dict) or doc.get("deleted") or (_num(doc.get("rate_a")) or 0) <= 0:
+        return None
+    try:
+        mid = int(doc.get("id") or doc.get("local_id") or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    return {"found": True, "medicine_id": mid,
+            "purchase_rate": float(doc.get("purchase_rate") or 0),
+            "rate_a": float(doc.get("rate_a") or 0), "rate_b": float(doc.get("rate_b") or 0),
+            "rate_c": float(doc.get("rate_c") or 0)}
+
+
+# A name's batches read one by one from the server, newest first, at most this many.
+_ONLINE_BATCHES_ASKED = 6
+
+
+def last_rates_online(*, name: str = "", medicine_id: int = 0) -> dict[str, Any]:
+    """last_rates on an Online PC (the engine's SQLite is an empty shell): the batch's own
+    document first (core/server_crud.get_doc carries rate_a/b/c and purchase_rate from the
+    server's extra_fields), else the newest batch of the name that has a Rate A. The
+    catalog's inventory rows do not carry the rates unless a change pull brought them, so a
+    row without them is asked of the server."""
+    from core.server_crud import get_doc
+
+    def _doc(mid: int) -> dict | None:
+        try:
+            return get_doc("medicines", int(mid))
+        except Exception:
+            return None
+
+    try:
+        mid = int(medicine_id or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    if mid > 0:
+        hit = _rates_of(_doc(mid))
+        if hit:
+            return hit
+    if not str(name or "").strip():
+        return {"found": False}
+    try:
+        from core.online_catalog import medicines_for_name
+
+        batches = [r for r in medicines_for_name(str(name).strip()) or [] if isinstance(r, dict)]
+    except Exception:
+        batches = []
+
+    def _id(r: dict) -> int:
+        try:
+            return int(r.get("id") or r.get("local_id") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    batches.sort(key=_id, reverse=True)
+    for r in batches:
+        hit = _rates_of(r)
+        if hit:
+            return hit
+    for r in [b for b in batches if _id(b) > 0 and _id(b) != mid][:_ONLINE_BATCHES_ASKED]:
+        hit = _rates_of(_doc(_id(r)))
+        if hit:
+            return hit
+    return {"found": False}
+
+
 def last_rates(conn, *, name: str = "", medicine_id: int = 0) -> dict[str, Any]:
     """The newest rates a medicine was given: that batch first, else any batch of the name."""
+    if _online():
+        return last_rates_online(name=name, medicine_id=medicine_id)
     have = _cols(conn, "medicines")
     if not {"rate_a", "rate_b", "rate_c", "purchase_rate"} <= have:
         return {"found": False}
@@ -116,9 +193,12 @@ def apply_purchase_rates(conn, purchase_id: int, items: list, *, to_medicines: b
         n += 1
         if med_ok and hit[1]:
             pr = _num(it.get("rate"))
+            # Rate B / C follow the line, a cleared one included: COALESCE kept the old B / C
+            # on the batch while the line had none, so the batch and its purchase disagreed
+            # and the sale screen still offered the cleared rate (Nov 2026).
             conn.execute(
                 "UPDATE medicines SET purchase_rate=COALESCE(?, purchase_rate), "
-                "rate_a=COALESCE(?, rate_a), rate_b=COALESCE(?, rate_b), rate_c=COALESCE(?, rate_c) "
+                "rate_a=COALESCE(?, rate_a), rate_b=?, rate_c=? "
                 "WHERE id=?",
                 (pr, *vals, int(hit[1])),
             )

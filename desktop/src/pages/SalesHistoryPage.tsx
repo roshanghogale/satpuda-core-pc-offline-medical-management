@@ -21,6 +21,7 @@ import {
   type TablePayload,
 } from '../pagesApi'
 import { ExportDialog } from './ExportDialog'
+import { DoctorMarginDialog } from './DoctorMarginDialog'
 import { PayDueDialog } from '../components/PayDueDialog'
 import { BillPreviewDialog } from './BillPreviewDialog'
 import { RowContextMenu } from './MedicineEditDialog'
@@ -108,6 +109,8 @@ export function SalesHistoryPage({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [exportOpen, setExportOpen] = useState(false)
+  // The Doctor Margin screen, one click from the bills (owner, 3 Nov 2026); Export still has it too.
+  const [doctorMarginOpen, setDoctorMarginOpen] = useState(false)
   const [printAllOpen, setPrintAllOpen] = useState(false)
   const [printAllBusy, setPrintAllBusy] = useState(false)
   // The bills themselves, not just the count. The count and the set that
@@ -943,6 +946,11 @@ export function SalesHistoryPage({
               disabled={loading}
             />
             <ActionBtn
+              label="Doctor Margin"
+              variant="secondary"
+              onClick={() => setDoctorMarginOpen(true)}
+            />
+            <ActionBtn
               label="Print All Bills"
               variant="secondary"
               onClick={() => {
@@ -1059,6 +1067,12 @@ export function SalesHistoryPage({
         to={to}
         currentColumns={data?.columns || []}
         currentRows={data?.rows || []}
+      />
+      <DoctorMarginDialog
+        open={doctorMarginOpen}
+        onClose={() => setDoctorMarginOpen(false)}
+        from={from}
+        to={to}
       />
 
       <RowContextMenu

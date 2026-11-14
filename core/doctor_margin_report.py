@@ -125,11 +125,14 @@ def read_books(conn, from_date: str, to_date: str) -> tuple[list[dict[str, Any]]
         }
 
     item_live = " AND ".join([""] + _live(conn, "sales_items", "si"))
-    for sid, mid, name, mtype, batch, qty, amount, cost in conn.execute(
+    # gst / rate / unit: the sale bill's own margin cost, for the bill-wise profit report
+    # (core/doctor_bill_profit.py); doctor_margin() does not read them.
+    for sid, mid, name, mtype, batch, qty, amount, cost, gst, med_gst, med_rate, unit in conn.execute(
         f"""
         SELECT si.sale_id, si.medicine_id, COALESCE(m.name,''), COALESCE(m.type,''),
                COALESCE(m.batch_no,''), COALESCE(si.qty,0), COALESCE(si.amount,0),
-               COALESCE(si.cost_price,0)
+               COALESCE(si.cost_price,0), COALESCE(si.gst_percent,0), COALESCE(m.gst_percent,0),
+               COALESCE(m.rate,0), COALESCE(m.unit,'1')
         FROM sales_items si LEFT JOIN medicines m ON m.id = si.medicine_id
         WHERE si.sale_id IN ({bills_sql}){item_live}
         ORDER BY si.sale_id, si.id
@@ -141,6 +144,8 @@ def read_books(conn, from_date: str, to_date: str) -> tuple[list[dict[str, Any]]
             bill["items"].append({
                 "medicine_id": int(mid or 0), "name": str(name), "type": str(mtype), "batch": str(batch),
                 "qty": float(qty or 0), "amount": float(amount or 0), "cost_price": float(cost or 0),
+                "gst": float(gst or 0) or float(med_gst or 0), "rate": float(med_rate or 0),
+                "unit": str(unit or "1"),
             })
 
     if _cols(conn, "sales_returns") and _cols(conn, "sales_return_items"):
@@ -234,11 +239,20 @@ def report_options(conn) -> dict[str, Any]:
         if t and t.lower() not in seen:
             seen.add(t.lower())
             types.append(t)
+    # Every medicine name once (any batch) with its type: the "Leave out medicines" search.
+    medicines: dict[str, str] = {}
+    for n, t in conn.execute(
+        f"SELECT TRIM(m.name), TRIM(COALESCE(m.type,'')) FROM medicines m "
+        f"WHERE TRIM(COALESCE(m.name,''))<>''{med_live} ORDER BY m.id"
+    ):
+        medicines.setdefault(" ".join(str(n).split()).upper(), str(t or ""))
     return {
         "ok": True,
         "doctors": sorted(names, key=_u16) + [NO_DOCTOR],
         "types": types,
         "injection_types": [t for t in types if is_injection(t)],
+        "medicines": [{"name": n, "type": medicines[n]} for n in sorted(medicines)],
+        "exclude": _saved_exclude(),
         "pct": _saved_pct(),
         "style": _saved_style(),
         "method": METHOD,
@@ -254,6 +268,15 @@ def _saved_pct() -> float:
         return float(load_desktop_ui_prefs().get("doctor_margin_pct", 10))
     except Exception:
         return 10.0
+
+
+def _saved_exclude() -> list[str]:
+    try:
+        from core.desktop_ui_prefs import load_desktop_ui_prefs
+
+        return list(load_desktop_ui_prefs().get("doctor_margin_exclude") or [])
+    except Exception:
+        return []
 
 
 def _saved_style() -> str:
@@ -306,11 +329,19 @@ def parse_filters(body: dict[str, Any]) -> dict[str, Any]:
     if isinstance(raw_types, str):
         raw_types = raw_types.split(",")
     types = [str(t).strip() for t in (raw_types or []) if str(t).strip()]
+    raw_exclude = body.get("exclude")
+    if isinstance(raw_exclude, str):
+        raw_exclude = raw_exclude.split("|")
+    exclude: list[str] = []
+    for n in raw_exclude or []:
+        name = " ".join(str(n or "").split()).upper()
+        if name and name not in exclude:
+            exclude.append(name)
     style = str(body.get("style") or "detailed").strip().lower()
     if style not in STYLES:
         style = "detailed"
     return {
-        "from": fd, "to": td, "mode": mode, "pct": pct, "types": types,
+        "from": fd, "to": td, "mode": mode, "pct": pct, "types": types, "exclude": exclude,
         "doctor": str(body.get("doctor") or "").strip(), "style": style,
     }
 
@@ -337,15 +368,22 @@ def build_report(conn, body: dict[str, Any]) -> dict[str, Any]:
         from core import doctor_bill_profit
 
         return doctor_bill_profit.build_report(conn, body)
+    if str(body.get("mode") or "").strip().lower() == "saved":
+        from core import doctor_margin_saved
+
+        return doctor_margin_saved.build_report(conn, body)
     if _is_online():
-        raise ReportError(
-            "The Doctor Margin Report reads this PC's own books; an Online store's bills are "
-            "on the server (Sales History on the web)."
-        )
+        # Online: answered from the copy of the books (core/online_report_copy.py), which
+        # is still being made when this is reached.
+        from core.online_report_copy import preparing_answer, start
+
+        start()
+        raise ReportError(preparing_answer()["error"])
     f = parse_filters(body)
     sales, purchases = read_books(conn, f["from"], f["to"])
     rep = rounded(doctor_margin(sales, purchases, {
         "mode": f["mode"], "pct": f["pct"], "types": f["types"] or None, "doctor": f["doctor"],
+        "exclude": f["exclude"] or None,
     }))
     return {
         "ok": True,
@@ -456,15 +494,17 @@ def header_lines(rep: dict[str, Any], generated: datetime | None = None) -> list
         inj = [t for t in types if is_injection(t)]
         types_text = ", ".join(inj) if inj else "All injection types"
     else:
-        reg = [t for t in types if not is_injection(t)]
-        types_text = ", ".join(reg) if reg else "All non-injection types"
+        # an injection type ticked in the Regular report counts like any other type
+        types_text = ", ".join(types) if types else "All non-injection types"
     t = rep["totals"]
     margin_word = "Doctor margin" if mode == "injection" else "Commission"
+    left_out = f.get("exclude") or []
     return [
         ("Generated at", (generated or datetime.now()).strftime("%d/%m/%Y %H:%M")),
         ("Date range", f"{_fmt_date(f['from'])} to {_fmt_date(f['to'])}"),
         ("Doctor", f["doctor"] or "All doctors"),
         ("Medicine types", types_text),
+    ] + ([("Left out medicines", ", ".join(left_out))] if left_out else []) + [
         ("Report mode", "Injection report" if mode == "injection" else "Regular medicine report"),
         ("Display style", "Patient-wise detailed" if f["style"] == "detailed" else "Medicine-wise summary"),
         ("Doctor commission", f"{_pct_text(rep['pct'])}%" if mode == "regular"
@@ -559,7 +599,7 @@ def _xlsx_bytes(title: str, heads, cols, rows, tot, dcols, drows) -> bytes:
     return bio.getvalue()
 
 
-def report_html(title: str, heads, cols, rows, tot, dcols, drows) -> str:
+def report_html(title: str, heads, cols, rows, tot, dcols, drows, notes: bool = True) -> str:
     def esc(v: Any) -> str:
         return str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -579,7 +619,8 @@ def report_html(title: str, heads, cols, rows, tot, dcols, drows) -> str:
         return f"<table><thead><tr>{hdr}</tr></thead><tbody>{body}</tbody></table>"
 
     meta = "".join(f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>" for k, v in heads)
-    notes = "".join(f"<li>{esc(n)}</li>" for n in FLAG_NOTES)
+    flags = "".join(f"<li>{esc(n)}</li>" for n in FLAG_NOTES)
+    flags = f"<h3>Flags</h3><ul>{flags}</ul>" if notes else ""
     css = (
         "@page{size:A4 landscape;margin:9mm}body{font-family:Segoe UI,Arial;font-size:8pt;color:#000}"
         "h2{margin:0 0 6px}h3{margin:12px 0 4px;font-size:10pt}table{width:100%;border-collapse:collapse}"
@@ -595,7 +636,7 @@ def report_html(title: str, heads, cols, rows, tot, dcols, drows) -> str:
             f"<table class=meta>{meta}</table>"
             f"{table(cols, list(rows) + [tot], last_total=True)}"
             f"<h3>Totals by doctor</h3>{table(dcols, drows, last_total=True)}"
-            f"<h3>Flags</h3><ul>{notes}</ul></body></html>")
+            f"{flags}</body></html>")
 
 
 def _pdf_bytes(html: str) -> tuple[bytes, str]:
@@ -635,6 +676,10 @@ def export_report(conn, body: dict[str, Any]) -> dict[str, Any]:
         from core import doctor_bill_profit
 
         return doctor_bill_profit.export_report(conn, body)
+    if str(body.get("mode") or "").strip().lower() == "saved":
+        from core import doctor_margin_saved
+
+        return doctor_margin_saved.export_report(conn, body)
     rep = build_report(conn, body)
     style = rep["filters"]["style"]
     rows = table_rows(rep, style)
@@ -644,13 +689,19 @@ def export_report(conn, body: dict[str, Any]) -> dict[str, Any]:
     heads = header_lines(rep)
     cols = columns_for(rep["mode"], style)
     tot = total_row(rep, style)
+    paper = str(body.get("format") or "").strip().lower() in ("pdf", "print")
+    if paper:
+        # No Flags on the PDF / paper (owner, 2 Nov 2026): the last column and the notes go;
+        # Excel / CSV keep them for checking.
+        cols, rows, tot = cols[:-1], [r[:-1] for r in rows], tot[:-1]
     dcols, drows = doctor_columns(rep["mode"]), doctor_rows(rep)
+    dm_keys = ("Date range", "Doctor", "Medicine types", "Report mode", "Display style", "Doctor commission")
     return deliver(body, title, heads, cols, rows, tot, dcols, drows, _file_base(rep), rep["totals"],
-                   dot_matrix_heads=heads[1:7])
+                   dot_matrix_heads=[h for h in heads if h[0] in dm_keys], flag_notes=not paper)
 
 
 def deliver(body: dict[str, Any], title: str, heads, cols, rows, tot, dcols, drows, base: str,
-            totals: dict[str, Any], *, dot_matrix_heads=None) -> dict[str, Any]:
+            totals: dict[str, Any], *, dot_matrix_heads=None, flag_notes: bool = True) -> dict[str, Any]:
     """A laid-out report as a file (format xlsx | csv | pdf, base64 for the File saved box) or on
     paper (format print: the dot matrix A4 horizontal, or the printer with a PDF copy kept)."""
     import base64
@@ -682,7 +733,7 @@ def deliver(body: dict[str, Any], title: str, heads, cols, rows, tot, dcols, dro
         from core import saved_files
         from core.desktop_export_service import print_pdf_on_printer
 
-        payload, ext = _pdf_bytes(report_html(title, heads, cols, rows, tot, dcols, drows))
+        payload, ext = _pdf_bytes(report_html(title, heads, cols, rows, tot, dcols, drows, notes=flag_notes))
         if ext != "pdf":
             return {"ok": False, "printed": False,
                     "error": "PDF could not be made for printing. Install Edge or Chrome."}
@@ -701,7 +752,7 @@ def deliver(body: dict[str, Any], title: str, heads, cols, rows, tot, dcols, dro
             return {"ok": False, "error": "openpyxl not installed for Excel export."}
         mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     elif fmt == "pdf":
-        payload, fmt = _pdf_bytes(report_html(title, heads, cols, rows, tot, dcols, drows))
+        payload, fmt = _pdf_bytes(report_html(title, heads, cols, rows, tot, dcols, drows, notes=flag_notes))
         mime = "application/pdf" if fmt == "pdf" else "text/html"
     else:
         return {"ok": False, "error": f"Unknown export format: {fmt}"}

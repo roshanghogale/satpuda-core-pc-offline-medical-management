@@ -22,12 +22,29 @@ API_REVISION = 69
 _server: Optional[ThreadingHTTPServer] = None
 _server_thread: Optional[threading.Thread] = None
 _port = _DEFAULT_PORT
-_db: dict[str, Any] = {
+class _DbState(dict):
+    """The engine's state. ``get("conn")`` is the report copy's connection while an Online PC
+    answers a report from it (core/online_report_copy.py), in that request's thread only."""
+
+    def get(self, key, default=None):
+        if key == "conn":
+            try:
+                from core.online_report_copy import current_conn
+
+                c = current_conn()
+                if c is not None:
+                    return c
+            except Exception:
+                pass
+        return super().get(key, default)
+
+
+_db: dict[str, Any] = _DbState({
     "conn": None,
     "path": None,
     "server_only": False,
     "migrate_gate": {},
-}
+})
 
 
 class _ReusableHTTPServer(ThreadingHTTPServer):
@@ -780,10 +797,22 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
 
     # This PC on the LAN (core/lan): a Counter PC's requests go to the Main PC, and a Main PC
     # tells its counters what changed. With the LAN off (the default) both steps do nothing.
+    def _on_report_copy(self, method: str, run) -> None:
+        """An Online PC answers its reports and exports from its copy of the books
+        (core/online_report_copy.py); any other request, and every request Offline, as before."""
+        from core import online_report_copy as orc
+
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        try:
+            with orc.for_request(method, path):
+                run()
+        except orc.NotReady:
+            _json_response(self, 409, orc.preparing_answer())
+
     def do_GET(self) -> None:
         if _lan_pre(self, "GET"):
             return
-        self._do_GET()
+        self._on_report_copy("GET", self._do_GET)
 
     def do_PUT(self) -> None:
         if _lan_pre(self, "PUT"):
@@ -799,7 +828,7 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
         with _lan_guard("POST", self.path):
             before = _lan_changes()
             wrote = _of_changes()
-            self._do_POST()
+            self._on_report_copy("POST", self._do_POST)
         _lan_post(self, "POST", before)
         _of_kick_after_write(self.path, wrote)
 
@@ -954,6 +983,7 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             "/api/reports/doctor-margin/export",
                             "/api/reports/doctor-margin/rules",
                             "/api/reports/doctor-margin/products",
+                            "/api/reports/doctor-margin/saved",
                             "/api/customers/gst",
                             "/api/voice/pack",
                             "/api/voice/ready",
@@ -1607,6 +1637,35 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                 _json_response(self, 200, report_options(conn))
                 return
 
+            if path == "/api/reports/doctor-margin/saved":
+                # Doctor margin saved reports (core/doctor_margin_saved.py) with the doctors, types
+                # and medicine names the New report box picks from.
+                conn = _db.get("conn")
+                if conn is None:
+                    _json_response(self, 503, {"error": "Database not open"})
+                    return
+                from core import doctor_margin_saved as dms
+                from core.doctor_margin_report import report_options
+
+                try:
+                    if dms.dmrr._is_online():
+                        # An Online store: the lists from the server (core/doctor_margin_online.py).
+                        from core import doctor_margin_online
+
+                        opts = {**doctor_margin_online.options(), "online": True}
+                    else:
+                        opts = report_options(conn)
+                    _json_response(self, 200, {
+                        "ok": True, "config": dms.load_config(conn),
+                        "doctors": [d for d in opts["doctors"] if d != dms.dmr.NO_DOCTOR],
+                        "types": opts["types"], "medicines": opts["medicines"], "online": opts["online"],
+                        # The Doctor reports work Online too (they read the server's books).
+                        "online_books": bool(opts["online"]),
+                    })
+                except Exception as exc:
+                    _json_response(self, 400, {"ok": False, "error": str(exc)})
+                return
+
             if path in ("/api/reports/doctor-margin/rules", "/api/reports/doctor-margin/products"):
                 # Doctor margin rules (core/doctor_margin_rules.py): the rules with the doctors and
                 # types, or the products of one type for the pick list (?type=&find=).
@@ -1621,8 +1680,14 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                         from urllib.parse import parse_qs
 
                         qs = parse_qs(urlparse(self.path).query)
-                        _json_response(self, 200, dmrr.rule_products(
-                            conn, (qs.get("type") or [""])[0].strip(), (qs.get("find") or [""])[0].strip()))
+                        med_type = (qs.get("type") or [""])[0].strip()
+                        find = (qs.get("find") or [""])[0].strip()
+                        if dmrr._is_online():
+                            from core import doctor_margin_online
+
+                            _json_response(self, 200, doctor_margin_online.products(med_type, find))
+                        else:
+                            _json_response(self, 200, dmrr.rule_products(conn, med_type, find))
                     else:
                         _json_response(self, 200, dmrr.rules_payload(conn))
                 except Exception as exc:
@@ -1850,6 +1915,8 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             (qs.get("name") or qs.get("q") or [""])[0],
                             bill_date=(qs.get("bill_date") or [""])[0],
                             reserved=reserved,
+                            # an old bill being edited: every batch in stock
+                            editing=(qs.get("editing") or [""])[0] in ("1", "true"),
                         ),
                     )
                     return
@@ -1875,6 +1942,7 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             limit=int((qs.get("limit") or ["40"])[0] or 40),
                             bill_date=(qs.get("bill_date") or [""])[0],
                             reserved=reserved,
+                            editing=(qs.get("editing") or [""])[0] in ("1", "true"),
                         ),
                     )
                     return
@@ -2594,6 +2662,20 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                     return
                 _json_response(self, 200, result)
                 return
+            if path == "/api/reports/doctor-margin/saved":
+                # Save the doctor margin saved reports (a store setting, synced like the rules).
+                from core import doctor_margin_saved as dms
+
+                body = _read_json_body(self)
+                conn = _db.get("conn")
+                if conn is None:
+                    _json_response(self, 503, {"error": "Database not open"})
+                    return
+                try:
+                    _json_response(self, 200, {"ok": True, "config": dms.save_config(conn, body.get("config"))})
+                except Exception as exc:
+                    _json_response(self, 400, {"ok": False, "error": str(exc)})
+                return
             if path == "/api/reports/doctor-margin/rules":
                 # Save the doctor margin rules (a store setting, synced like the other shop ones).
                 from core import doctor_margin_rules as dmr
@@ -2895,6 +2977,23 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             "code": "offline_first_unsent",
                             "error": f"{_left} record(s) on this PC have not reached the server yet. "
                                      "Connect to the internet and wait for 'Synced', then switch.",
+                        })
+                        return
+                    try:
+                        from core.offline_first.schema import unsent_work_in_other_stores
+                        from core.store_manager import get_active_store_key
+
+                        _others = unsent_work_in_other_stores(get_active_store_key() or "")
+                    except Exception:
+                        _others = []
+                    if _others:
+                        _names = ", ".join(f'"{n}" ({k})' for n, k in _others)
+                        _json_response(self, 409, {
+                            "ok": False,
+                            "code": "offline_first_unsent_other_store",
+                            "error": f"Records in {_names} have not reached the server yet. "
+                                     "Open that store (Retail | Wholesale switch), wait for "
+                                     "'Synced', then switch.",
                         })
                         return
                     _of_worker.stop()

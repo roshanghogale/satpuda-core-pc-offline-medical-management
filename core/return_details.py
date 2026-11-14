@@ -281,15 +281,24 @@ def _in_packs(conn: sqlite3.Connection, sale_id: int, items: list[dict]) -> bool
     if sale_id <= 0 or not items:
         return False
     try:
-        from core.wholesale_sale import is_wholesale_sale, units_per_pack
+        from core.wholesale_sale import _online, is_wholesale_bill, units_per_pack
     except Exception:
         return False
-    if not is_wholesale_sale(conn, sale_id):
+    # Online the bill and its medicines are on the server (is_wholesale_bill asks it there).
+    if not is_wholesale_bill(conn, sale_id):
         return False
     ids = sorted({int(it["medicine_id"]) for it in items if it.get("medicine_id")})
-    size = {int(mid): units_per_pack(mtype, unit) for mid, mtype, unit in conn.execute(
-        f"SELECT id, COALESCE(type,''), COALESCE(unit,'1') FROM medicines "
-        f"WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()} if ids else {}
+    if _online():
+        from core.wholesale_sale import _online_medicine
+
+        size = {}
+        for mid in ids:
+            m = _online_medicine(mid, catalog_first=True)
+            size[mid] = units_per_pack(m.get("type"), m.get("unit") or "1")
+    else:
+        size = {int(mid): units_per_pack(mtype, unit) for mid, mtype, unit in conn.execute(
+            f"SELECT id, COALESCE(type,''), COALESCE(unit,'1') FROM medicines "
+            f"WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()} if ids else {}
     for it in items:
         ups = size.get(int(it.get("medicine_id") or 0), 1)
         units = float(it.get("qty") or 0)

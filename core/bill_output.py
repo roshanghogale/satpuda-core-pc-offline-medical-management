@@ -549,14 +549,15 @@ def _wholesale_invoice_ctx(conn, sale_id, db_path: str | None = None):
     except (TypeError, ValueError):
         return None
     # The store's own connection wrote the bill, so it answers "which kind" at once; every
-    # retail bill stops here.
-    if conn is None or not wholesale_sale.is_wholesale_sale(conn, sid):
+    # retail bill stops here. Online (the bill on the server) a wholesale store asks the
+    # server, and the connection below is that same shell (_open_bill_pdf_conn).
+    if conn is None or not wholesale_sale.is_wholesale_bill(conn, sid):
         return None
     path = resolve_bill_db_path(conn, db_path)
     for attempt in range(4):
         c, own = _open_bill_pdf_conn(conn, path)
         try:
-            if wholesale_sale.is_wholesale_sale(c, sid):
+            if wholesale_sale.is_wholesale_bill(c, sid):
                 return wholesale_sale.invoice_context(c, sid)
         except Exception:
             pass
@@ -1067,8 +1068,14 @@ def _print_bill_dot_matrix_with_slot(
             raise RuntimeError(
                 'Tax invoice HTML was saved, but its PDF could not be created for printing.'
             )
+        # The slot's page copies, as the laser path prints it: a dot-matrix PC printed
+        # one copy whatever the slot said (Nov 2026).
+        base_settings = load_bill_print_settings()
+        if settings_override:
+            base_settings.update(settings_override)
         PrinterManager.print_pdf_silently(
-            pdf_path, PrinterManager.get_printer_for_slot(slot), copies=1,
+            pdf_path, PrinterManager.get_printer_for_slot(slot),
+            copies=get_print_slot_page_copies(base_settings, slot),
         )
         return html_path, pdf_path
 

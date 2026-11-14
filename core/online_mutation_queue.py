@@ -2048,6 +2048,8 @@ def _flush_sale_create(payload: dict[str, Any]) -> None:
         client_uuid=str(payload.get("client_uuid") or ""),
         created_at=str(payload.get("created_at") or ""),
         known_sale_id=int(payload.get("_sale_id") or 0),
+        # a wholesale tax invoice's header (core/wholesale_sale.py); absent on retail
+        **({"wholesale": payload["wholesale"]} if payload.get("wholesale") else {}),
     )
 
 
@@ -2092,6 +2094,7 @@ def _flush_sale_update(payload: dict[str, Any], sale_id: int) -> None:
         payload.get("previous_due"),
         discount_rs=payload.get("discount_rs"),
         bill_date=payload.get("bill_date"),
+        **({"wholesale": payload["wholesale"]} if payload.get("wholesale") else {}),
     )
 
 

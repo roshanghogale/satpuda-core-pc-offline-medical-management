@@ -324,13 +324,14 @@ def save_bills_pdf(
 
 
 def _split_wholesale(conn, sale_ids: list[int]) -> tuple[list[int], list[int]]:
-    """(other bills, wholesale tax invoices) of a Print All list, each in its order."""
-    from core.wholesale_sale import is_wholesale_sale
+    """(other bills, wholesale tax invoices) of a Print All list, each in its order.
+    Online a wholesale store's bills are asked of the server (is_wholesale_bill)."""
+    from core.wholesale_sale import is_wholesale_bill
 
     rest: list[int] = []
     ws: list[int] = []
     for sid in sale_ids:
-        (ws if conn is not None and is_wholesale_sale(conn, sid) else rest).append(sid)
+        (ws if conn is not None and is_wholesale_bill(conn, sid) else rest).append(sid)
     return rest, ws
 
 

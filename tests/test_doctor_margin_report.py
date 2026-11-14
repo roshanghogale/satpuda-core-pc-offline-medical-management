@@ -240,6 +240,25 @@ class TheOwnersTests(Books):
         self.assertEqual({x["type"] for x in typed["rows"]}, {"Syrup", "Gel"})
         self.assertEqual({x["type"] for x in self.report(types=["syrup"])["rows"]}, {"Syrup"})
 
+    def test_f_an_injection_type_ticked_in_the_regular_report(self):
+        # owner, 2 Nov 2026: ticked, it counts at the commission % like any other type
+        r = self.report(types=["Gel", "Tablet", "Injection"])
+        inj = self.rows_by(r)[("SB3", "INJ Y", "I1")]
+        self.assertEqual((inj["amount"], inj["cost"], inj["profit"], inj["commission"], inj["remaining"]),
+                         (150, 100, 50, 15, 35))
+        self.assertEqual({x["type"] for x in self.report(types=["Injection"])["rows"]}, {"Injection"})
+        self.assertNotIn("INJ Y", {x["name"] for x in self.report(types=["Gel"])["rows"]})
+
+    def test_g_medicines_left_out(self):
+        whole = self.report()
+        r = self.report(exclude=["gel  x"])  # by name, every batch, spaces and case ignored
+        self.assertNotIn("GEL X", {x["name"] for x in r["rows"]})
+        self.assertEqual(r["filters"]["exclude"], ["GEL X"])
+        # the other lines of a bill keep their share of the bill discount
+        keep = {k: v for k, v in self.rows_by(whole).items() if k[1] != "GEL X"}
+        self.assertEqual(self.rows_by(r), keep)
+        self.assertEqual(self.report(mode="injection", exclude=["INJ Y"])["rows"], [])
+
     def test_the_books_are_read_once_per_table(self):
         seen = []
         self.conn.set_trace_callback(seen.append)
@@ -263,6 +282,10 @@ class TheOwnersTests(Books):
         self.assertEqual(o["types"][:3], ["Tablet", "Syrup", "Injection"])  # the configured list first
         self.assertEqual(set(o["types"]), {"Tablet", "Syrup", "Injection", "Cream", "Gel"})
         self.assertEqual(o["injection_types"], ["Injection"])
+        # every medicine name once (two batches of GEL X), for the Leave out search
+        self.assertEqual([m["name"] for m in o["medicines"]],
+                         ["CREAM W", "GEL X", "INJ Y", "SYR Z", "TAB S"])
+        self.assertEqual(o["medicines"][1], {"name": "GEL X", "type": "Gel"})
         self.assertEqual(o["method"], "Scheme-adjusted effective purchase rate")
 
     def test_filters_are_checked(self):
@@ -392,6 +415,26 @@ class TheFiles(Books):
         self.assertEqual(printed, [(out["path"], True)])
         self.assertTrue(out["path"].startswith(folder) and out["path"].endswith(".pdf"))
 
+    def test_no_flags_on_the_pdf_or_paper(self):
+        seen = []
+
+        def fake_pdf(html, path, **_kw):
+            seen.append(html)
+            with open(path, "wb") as fh:
+                fh.write(b"%PDF-1.4 fake")
+            return path, path.rsplit(".", 1)[0] + ".html"
+
+        with mock.patch("core.document_output.save_html_as_pdf", fake_pdf):
+            self.export(format="pdf", exclude=["CREAM W"])
+        html = seen[0]
+        self.assertNotIn("Flags", html)
+        self.assertNotIn("Estimated cost", html)
+        self.assertIn("Left out medicines", html)
+        self.assertIn("CREAM W</td></tr>", html)  # the header line, not a table row
+        rows = self.csv_rows()  # Excel / CSV keep them
+        self.assertTrue(any("Flags" in r for r in rows))
+        self.assertTrue(any("Estimated cost" in c for r in rows for c in r))
+
     def test_nothing_to_export(self):
         out = rep.export_report(self.conn, {"from": "2026-01-01", "to": "2026-01-02", "format": "csv"})
         self.assertFalse(out["ok"])
@@ -411,6 +454,9 @@ class TheCommissionIsRemembered(unittest.TestCase):
             got = prefs.load_desktop_ui_prefs()
             self.assertEqual((got["doctor_margin_pct"], got["doctor_margin_style"]), (10.0, "summary"))
             self.assertEqual(rep._saved_pct(), 10.0)
+            prefs.save_desktop_ui_prefs({"doctor_margin_exclude": [" gel  x ", "GEL X", "", "Tab S"]})
+            self.assertEqual(prefs.load_desktop_ui_prefs()["doctor_margin_exclude"], ["GEL X", "TAB S"])
+            self.assertEqual(rep._saved_exclude(), ["GEL X", "TAB S"])
 
 
 if __name__ == "__main__":

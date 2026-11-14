@@ -19,7 +19,18 @@ _DEFAULTS: dict[str, Any] = {
     # Doctor Margin Report (Sales History -> Export): the last commission % and style
     "doctor_margin_pct": 10.0,
     "doctor_margin_style": "detailed",
+    # Medicines the shop left out of the Regular medicine report (names, upper case)
+    "doctor_margin_exclude": [],
 }
+
+
+def normalize_doctor_margin_exclude(raw: Any) -> list[str]:
+    out: list[str] = []
+    for v in raw if isinstance(raw, (list, tuple)) else []:
+        name = " ".join(str(v or "").split()).upper()
+        if name and name not in out:
+            out.append(name)
+    return out[:5000]
 
 
 def normalize_doctor_margin_pct(raw: Any) -> float:
@@ -62,6 +73,7 @@ def load_desktop_ui_prefs() -> dict[str, Any]:
     data["doctor_margin_pct"] = normalize_doctor_margin_pct(data.get("doctor_margin_pct"))
     if data.get("doctor_margin_style") not in ("detailed", "summary"):
         data["doctor_margin_style"] = "detailed"
+    data["doctor_margin_exclude"] = normalize_doctor_margin_exclude(data.get("doctor_margin_exclude"))
     return data
 
 
@@ -77,6 +89,8 @@ def save_desktop_ui_prefs(updates: dict[str, Any]) -> dict[str, Any]:
         data["doctor_margin_pct"] = normalize_doctor_margin_pct(updates.get("doctor_margin_pct"))
     if updates.get("doctor_margin_style") in ("detailed", "summary"):
         data["doctor_margin_style"] = updates["doctor_margin_style"]
+    if "doctor_margin_exclude" in updates:
+        data["doctor_margin_exclude"] = normalize_doctor_margin_exclude(updates.get("doctor_margin_exclude"))
     path = _prefs_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:

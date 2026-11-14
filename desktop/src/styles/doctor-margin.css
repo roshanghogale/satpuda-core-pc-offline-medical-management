@@ -3,9 +3,94 @@
  * right aligned, one scroll (the dialog body), theme variables only. Reuses .modal-*,
  * .settings-input, .btn and .sat-table as they are. */
 
+/* vw/vh divided by the Appearance zoom (.window), so the footer buttons stay on screen. The
+ * Merge medicines and Check with master popups still use this size. */
 .modal-card.dm-card {
-  width: min(1320px, 97vw);
-  max-height: 94vh;
+  width: min(1320px, calc(97vw / var(--ui-font-scale, 1)));
+  max-height: calc((100vh - 40px) / var(--ui-font-scale, 1));
+}
+
+/* The report is a screen (3 Nov 2026), not a popup: it covers Sales History below the main menu
+ * (38px, in the zoomed .window's own pixels) and fills the rest of the window. Inside a hidden
+ * page it hides with it. Above the page, below every dialog (.modal-backdrop is 10000). */
+.dm-screen {
+  position: fixed;
+  top: 38px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.dm-screen-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.dm-screen-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent-dark);
+  white-space: nowrap;
+}
+.dm-screen-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* The report modes as tabs (pills). */
+.dm-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dm-modes button {
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dm-modes button:hover {
+  background: var(--surface-alt);
+  border-color: var(--border);
+}
+.dm-modes button.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.dm-screen-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+.dm-screen-body > * {
+  flex-shrink: 0;
+}
+.dm-screen-body.dms-body > .dms-main {
+  flex-shrink: 1;
+}
+.dm-screen-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
 }
 
 .dm-body {
@@ -177,6 +262,65 @@
 .dm-empty-small {
   margin: 4px 6px;
   font-size: 11px;
+}
+
+/* Leave out medicines (2 Nov 2026): search box with a pick list, left-out names as chips. */
+.dm-field-full {
+  grid-column: 1 / -1;
+}
+.dm-exclude {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.dm-exclude-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.dm-exclude-row .settings-input {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+.dm-exclude .dm-types-pop {
+  width: min(420px, 90vw);
+}
+.dm-exclude button.dm-types-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.dm-exclude-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dm-chip-x {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dm-chip-x button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0 0 0 2px;
+  cursor: pointer;
+}
+.dm-exclude-type {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 .dm-method {

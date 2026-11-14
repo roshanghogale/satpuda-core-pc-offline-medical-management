@@ -323,8 +323,14 @@ _TABLES = [
 
 # ── Public entry point ────────────────────────────────────────────────────────
 
-def initialise(conn: sqlite3.Connection):
-    """Create all tables, run all migrations, create triggers and views."""
+def initialise(conn: sqlite3.Connection, *, seed_profile: bool = True):
+    """Create all tables, run all migrations, create triggers and views.
+
+    ``seed_profile=False``: only the pharmacy_profile table, no row. A new store's file is
+    made while ANOTHER store is open (Settings > Stores, the Retail | Wholesale switch); the
+    seed reads the open store's profile and put its name, address, GST and DL into the new
+    store, which then sent it to the server as its own (Nov 2026). The row is written when
+    that store is first opened."""
     cur = conn.cursor()
     for sql in _TABLES:
         cur.execute(sql)
@@ -339,9 +345,12 @@ def initialise(conn: sqlite3.Connection):
     _run_bill_dues_follow_payments(conn)
 
     try:
-        from core.pharmacy_profile_io import ensure_pharmacy_profile_table
+        from core.pharmacy_profile_io import create_pharmacy_profile_table, ensure_pharmacy_profile_table
 
-        ensure_pharmacy_profile_table(conn)
+        if seed_profile:
+            ensure_pharmacy_profile_table(conn)
+        else:
+            create_pharmacy_profile_table(conn)
     except Exception:
         pass
 

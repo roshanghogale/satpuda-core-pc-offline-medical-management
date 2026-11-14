@@ -65,9 +65,10 @@ SHOP_WIDE_SETTING_PREFIXES = (
 # customer_due_min_amount / customer_due_min_days / reorder_default_qty: the Alerts screen's due
 # filter and the reorder default -- the same on every PC and the phone (core/shop_alert_settings.py).
 # page_summary_prefs: what each page's summary shows, one row for the shop (core/page_summary_prefs.py).
+# doctor_margin_reports: the Doctor Margin Report's saved reports (core/doctor_margin_saved.py).
 # Villages are NOT here: they already travel shop-wide in the dropdowns singleton.
 SHOP_WIDE_SETTING_NAMES = ("billing_layout_prefs", "business_mode", "doctor_margin_rules",
-                           "doctor_margin_rules_recalc",
+                           "doctor_margin_rules_recalc", "doctor_margin_reports",
                            "bill_logo_image", "bill_signature_image", "home_banner_image",
                            "app_login",
                            "customer_due_min_amount", "customer_due_min_days", "reorder_default_qty",
@@ -77,7 +78,8 @@ SHOP_WIDE_SETTING_NAMES = ("billing_layout_prefs", "business_mode", "doctor_marg
 # triggers and makes the v10 ones when the store opens; nothing already there is noted again --
 # the rows go up the next time they are saved on any device.
 # v11 (25 Oct 2026): page_summary_prefs, what each page's summary shows. Same upgrade as v10.
-_SETTINGS_TRIGGER_VERSION = "v11"
+# v12 (3 Nov 2026): doctor_margin_reports, the Doctor Margin Report's saved reports. Same upgrade.
+_SETTINGS_TRIGGER_VERSION = "v12"
 _RETIRED_SETTINGS_TRIGGERS = (
     "of_insert_settings", "of_update_settings", "of_insert_settings_v2", "of_update_settings_v2",
     "of_insert_settings_v3", "of_update_settings_v3",
@@ -88,6 +90,7 @@ _RETIRED_SETTINGS_TRIGGERS = (
     "of_insert_settings_v8", "of_update_settings_v8",
     "of_insert_settings_v9", "of_update_settings_v9",
     "of_insert_settings_v10", "of_update_settings_v10",
+    "of_insert_settings_v11", "of_update_settings_v11",
 )
 
 # Medicine columns whose change is bookkeeping or stock, not an edit of the medicine itself.
@@ -334,6 +337,38 @@ def unsent_work(conn: sqlite3.Connection) -> int:
     n += conn.execute("SELECT COUNT(*) FROM of_events WHERE status='pending'").fetchone()[0]
     n += conn.execute("SELECT COUNT(*) FROM of_stock_journal WHERE event_seq IS NULL").fetchone()[0]
     return int(n or 0)
+
+
+def unsent_work_in_other_stores(open_store_key: str) -> list[tuple[str, int]]:
+    """(store name, changes not sent) for every OTHER store on this PC whose file still holds
+    offline-first work. Only the open store's worker sends: bills made in the wholesale store
+    stay in its file after the switch to retail, and leaving offline-first then left them on
+    this PC for good (an Online PC never reads that file) (Nov 2026)."""
+    import os
+
+    from core.store_manager import get_store_db_path, list_stores
+
+    out: list[tuple[str, int]] = []
+    for s in list_stores():
+        key = str(s.get("store_key") or "")
+        if not key or key == str(open_store_key or ""):
+            continue
+        path = get_store_db_path(key)
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            c = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            continue
+        try:
+            n = unsent_work(c)
+        except sqlite3.Error:
+            n = 0
+        finally:
+            c.close()
+        if n:
+            out.append((str(s.get("display_name") or key), n))
+    return out
 
 
 # Tables whose sync_status the other modes read to find work that never reached the server.

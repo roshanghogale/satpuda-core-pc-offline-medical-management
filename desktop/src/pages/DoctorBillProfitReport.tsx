@@ -14,6 +14,7 @@ import { getApiBase } from '../api'
 import { todayLocal } from '../localDate'
 import { saveFileAndShow, showSavedFile } from '../savedFiles'
 import { TypePicker } from './DoctorMarginDialog'
+import { DmScreen } from './DoctorMarginScreen'
 import '../styles/doctor-margin.css'
 
 type BillRow = {
@@ -37,6 +38,10 @@ type BillReport = {
   doctors: DoctorRow[]
   totals: { bills: number; sale: number; cost: number; profit: number; pct: number }
   flag_counts: Record<string, number>
+  method?: string
+  method_note?: string
+  /** The cost the report used: with GST or without. */
+  with_gst?: boolean
 }
 
 const PREVIEW_ROWS = 400
@@ -76,7 +81,6 @@ export function DoctorBillProfitReport({
   to,
   onDates,
   onClose,
-  onBack,
 }: {
   modeSwitch: ReactNode
   doctors: string[]
@@ -85,7 +89,6 @@ export function DoctorBillProfitReport({
   to: string
   onDates: (from: string, to: string) => void
   onClose: () => void
-  onBack?: () => void
 }) {
   const [picked, setPicked] = useState<string[]>([])
   const [report, setReport] = useState<BillReport | null>(null)
@@ -94,6 +97,9 @@ export function DoctorBillProfitReport({
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [printTo, setPrintTo] = useState<'' | 'dot_matrix' | 'printer'>('')
+  // Cost with / without GST (owner, 2 Nov 2026), so the profit is the sale bill's margin
+  // either way; '' = Settings > Sales & Billing > Margin cost until the box is changed.
+  const [costGst, setCostGst] = useState<'' | 'with' | 'without'>('')
   const seq = useRef(0)
 
   // Starts with every doctor ticked ("All N doctors"); Clear all, then tick the ones wanted.
@@ -106,7 +112,7 @@ export function DoctorBillProfitReport({
   // None ticked or all ticked = every doctor (a bill without a doctor too).
   const chosen = picked.length === doctors.length ? [] : picked
   const problem = !from || !to ? 'Choose the From and To dates.' : from > to ? 'From date is after To date.' : ''
-  const filters = { mode: 'bills', from, to, doctors: chosen }
+  const filters = { mode: 'bills', from, to, doctors: chosen, cost_gst: costGst }
   const key = JSON.stringify(filters)
 
   useEffect(() => {
@@ -168,19 +174,37 @@ export function DoctorBillProfitReport({
   const flags = report?.flag_counts || {}
   const off = Boolean(busy) || Boolean(problem) || !report || !report.rows.length || online
 
+  const foot = (
+    <>
+    <span className="dm-foot-gap" />
+    <label className="dm-print-to">
+      <span className="dm-label">Printer</span>
+      <select className="settings-input" value={printTo} onChange={(e) => setPrintTo(e.target.value as '' | 'dot_matrix' | 'printer')}>
+        <option value="">As set in Settings</option>
+        <option value="printer">Normal printer</option>
+        <option value="dot_matrix">Dot matrix</option>
+      </select>
+    </label>
+    <button type="button" className="btn btn-primary" disabled={off} onClick={() => void exportAs('xlsx')}>
+      {busy === 'xlsx' ? 'Saving…' : 'Excel'}
+    </button>
+    <button type="button" className="btn btn-neutral" disabled={off} onClick={() => void exportAs('csv')}>
+      {busy === 'csv' ? 'Saving…' : 'CSV'}
+    </button>
+    <button type="button" className="btn btn-neutral" disabled={off} onClick={() => void exportAs('pdf')}>
+      {busy === 'pdf' ? 'Saving…' : 'PDF'}
+    </button>
+    <button type="button" className="btn btn-neutral" disabled={off} onClick={() => void exportAs('print')}>
+      {busy === 'print' ? 'Printing…' : 'Print'}
+    </button>
+    </>
+  )
+
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onClose} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-      <div className="modal-card dm-card" role="dialog" aria-modal="true" aria-label="Doctor Margin Report" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <h2>Doctor Margin Report</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </div>
-        <div className="modal-body dm-body">
+    <DmScreen tabs={modeSwitch} onClose={onClose} foot={foot}>
           {online ? (
             <p className="page-error">
-              This report reads this PC's own books. An Online store's bills are on the server: use Sales History → Export on the web.
+              This PC is Online: the reports use a copy of the shop's books on this PC, made once (a few minutes on a big shop) and kept up to date by itself. It is being made now — close this and open the report again in a minute.
             </p>
           ) : null}
           <div className="dm-filters">
@@ -210,7 +234,18 @@ export function DoctorBillProfitReport({
               <span className="dm-label">Doctors (one or more)</span>
               <TypePicker types={doctors} picked={picked} onChange={setPicked} noun="doctor" />
             </div>
-            {modeSwitch}
+            <div className="dm-field">
+              <span className="dm-label">Purchase cost</span>
+              <select
+                className="settings-input"
+                value={costGst || (report ? (report.with_gst ? 'with' : 'without') : '')}
+                onChange={(e) => setCostGst(e.target.value as 'with' | 'without')}
+              >
+                {!costGst && !report ? <option value="">As set in Settings</option> : null}
+                <option value="with">Including GST</option>
+                <option value="without">Excluding GST</option>
+              </select>
+            </div>
           </div>
 
           {problem ? <p className="page-error">{problem}</p> : null}
@@ -248,10 +283,9 @@ export function DoctorBillProfitReport({
                     <b>{money(t.pct)}%</b>
                   </div>
                 </div>
-                {flags.estimated || flags.unavailable ? (
+                {flags.unavailable ? (
                   <p className="muted">
-                    {flags.estimated ? `${flags.estimated} line(s) had no purchase of that batch: the cost recorded on the bill is used. ` : ''}
-                    {flags.unavailable ? `${flags.unavailable} line(s) have no cost at all (taken as 0, so their profit is too high).` : ''}
+                    {`${flags.unavailable} line(s) have no cost at all (taken as 0, so their profit is too high).`}
                   </p>
                 ) : null}
                 {report.rows.length ? (
@@ -338,39 +372,6 @@ export function DoctorBillProfitReport({
               <p className="dm-empty">Loading…</p>
             ) : null}
           </div>
-        </div>
-        <div className="modal-foot dm-foot">
-          {onBack ? (
-            <button type="button" className="btn btn-neutral" onClick={onBack}>
-              Back
-            </button>
-          ) : null}
-          <button type="button" className="btn btn-neutral" onClick={onClose}>
-            Cancel
-          </button>
-          <span className="dm-foot-gap" />
-          <label className="dm-print-to">
-            <span className="dm-label">Printer</span>
-            <select className="settings-input" value={printTo} onChange={(e) => setPrintTo(e.target.value as '' | 'dot_matrix' | 'printer')}>
-              <option value="">As set in Settings</option>
-              <option value="printer">Normal printer</option>
-              <option value="dot_matrix">Dot matrix</option>
-            </select>
-          </label>
-          <button type="button" className="btn btn-primary" disabled={off} onClick={() => void exportAs('xlsx')}>
-            {busy === 'xlsx' ? 'Saving…' : 'Excel'}
-          </button>
-          <button type="button" className="btn btn-neutral" disabled={off} onClick={() => void exportAs('csv')}>
-            {busy === 'csv' ? 'Saving…' : 'CSV'}
-          </button>
-          <button type="button" className="btn btn-neutral" disabled={off} onClick={() => void exportAs('pdf')}>
-            {busy === 'pdf' ? 'Saving…' : 'PDF'}
-          </button>
-          <button type="button" className="btn btn-neutral" disabled={off} onClick={() => void exportAs('print')}>
-            {busy === 'print' ? 'Printing…' : 'Print'}
-          </button>
-        </div>
-      </div>
-    </div>
+    </DmScreen>
   )
 }
