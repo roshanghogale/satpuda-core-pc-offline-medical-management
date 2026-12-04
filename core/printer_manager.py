@@ -1242,6 +1242,11 @@ class PrinterManager:
                 except Exception:
                     pass
         settings_arg = cls.sumatra_print_settings(cfg, print_settings)
+        if not page_orientation_setting(print_settings) and 'paper=' not in settings_arg.lower():
+            # A bill: its own paper (A5 / A6), not the printer's default A4 (4 Dec 2026).
+            page_paper = pdf_page_paper(pdf_path)
+            if page_paper:
+                settings_arg = merge_print_settings(settings_arg, f'paper={page_paper}')
         try:
             from core.print_log import print_log
             print_log(
@@ -1381,7 +1386,15 @@ class PrinterManager:
 
         copies = max(1, min(int(copies or 1), 10))
         orientation = (orientation or '').strip().lower()
-        dc = cls._open_printer_dc(printer_name, orientation)
+        # A bill (no orientation given) asks the driver for its own paper: an A5 page as A5,
+        # not the printer's default A4 (owner, 4 Dec 2026: "A5 ani A6 la A5 paper chya jagi
+        # A4 paper size ghet aahe"). On A4 the driver centred the A5 page, so an A6 bill on
+        # A6 paper laid across lost its left side. Reports keep their own page rule.
+        paper = '' if orientation else pdf_page_paper(pdf_path)
+        if paper:
+            dc = cls._open_printer_dc(printer_name, orientation, paper)
+        else:
+            dc = cls._open_printer_dc(printer_name, orientation)
         try:
             dpi_x = dc.GetDeviceCaps(win32con.LOGPIXELSX) or 300
             dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY) or 300
@@ -1431,17 +1444,20 @@ class PrinterManager:
             dc.DeleteDC()
         try:
             from core.print_log import print_log
-            print_log(f'print_pdf_gdi OK printer="{printer_name}" pdf="{pdf_path}" pages={len(pages)} copies={copies}')
+            print_log(f'print_pdf_gdi OK printer="{printer_name}" pdf="{pdf_path}" pages={len(pages)} copies={copies}'
+                      + (f' paper={paper}' if paper else ''))
         except Exception:
             pass
 
     @classmethod
-    def _open_printer_dc(cls, printer_name: str, orientation: str = ''):
+    def _open_printer_dc(cls, printer_name: str, orientation: str = '', paper: str = ''):
         """A printer DC; with orientation "portrait" / "landscape" its page is set to that,
-        on the printer's own default settings (paper, tray, quality) otherwise unchanged."""
+        with paper "A5" / "A6" its paper size, on the printer's own default settings (tray,
+        quality) otherwise unchanged."""
         import win32ui
 
-        if orientation in ('portrait', 'landscape'):
+        paper_code = _DMPAPER.get((paper or '').upper(), 0)
+        if orientation in ('portrait', 'landscape') or paper_code:
             try:
                 import win32con
                 import win32gui
@@ -1453,15 +1469,19 @@ class PrinterManager:
                 finally:
                     win32print.ClosePrinter(handle)
                 if devmode is not None:
-                    devmode.Orientation = (win32con.DMORIENT_LANDSCAPE if orientation == 'landscape'
-                                           else win32con.DMORIENT_PORTRAIT)
-                    devmode.Fields |= win32con.DM_ORIENTATION
+                    if orientation in ('portrait', 'landscape'):
+                        devmode.Orientation = (win32con.DMORIENT_LANDSCAPE if orientation == 'landscape'
+                                               else win32con.DMORIENT_PORTRAIT)
+                        devmode.Fields |= win32con.DM_ORIENTATION
+                    if paper_code:
+                        devmode.PaperSize = paper_code
+                        devmode.Fields |= win32con.DM_PAPERSIZE
                     hdc = win32gui.CreateDC('WINSPOOL', printer_name, devmode)
                     return win32ui.CreateDCFromHandle(hdc)
             except Exception as exc:
                 try:
                     from core.print_log import print_log
-                    print_log(f'printer page {orientation} not set on "{printer_name}": {exc}', level='WARN')
+                    print_log(f'printer page {orientation} {paper} not set on "{printer_name}": {exc}', level='WARN')
                 except Exception:
                     pass
         dc = win32ui.CreateDC()
@@ -1783,6 +1803,31 @@ def explain_print_error(exc) -> str:
         return (text + " -- the printer chosen in Settings > Printer is not on this PC any more "
                 "(renamed or removed). Choose the printer again there.")
     return text
+
+
+# Windows DEVMODE paper codes: DMPAPER_A5, DMPAPER_A6.
+_DMPAPER = {'A5': 11, 'A6': 70}
+_PAPER_MM = {'A5': (148, 210), 'A6': (105, 148)}
+
+
+def pdf_page_paper(pdf_path: str) -> str:
+    """"A5" / "A6" when the PDF's first page is that paper (either way round), else "".
+    A4 and other pages say nothing: the printer's default paper stays."""
+    try:
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(pdf_path)
+        try:
+            w_pt, h_pt = doc[0].get_size()
+        finally:
+            doc.close()
+    except Exception:
+        return ''
+    short, long_ = sorted((w_pt / 72 * 25.4, h_pt / 72 * 25.4))
+    for name, (pw, ph) in _PAPER_MM.items():
+        if abs(short - pw) <= 4 and abs(long_ - ph) <= 4:
+            return name
+    return ''
 
 
 def page_orientation_setting(print_settings: str) -> str:
