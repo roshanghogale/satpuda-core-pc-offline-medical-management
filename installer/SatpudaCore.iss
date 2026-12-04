@@ -61,6 +61,10 @@ AppUpdatesURL={#MyReleasePage}
 ; "{#MyAppName}" was what stripped the version out of the Programs list.
 ; DisplayVersion is rewritten in CurStepChanged with the version of the payload
 ; that actually landed, which is the number that matters to a shop.
+; One Setup at a time (4 Dec 2026, a shop PC with two Setup windows open: both
+; downloaded into the same cache, one got a too-big file, the other "the process
+; cannot access the file ... .part"). A second copy now says Setup is running.
+SetupMutex=SatpudaCoreSetup,Global\SatpudaCoreSetup
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
 UninstallDisplayIcon={app}\satpuda.ico
 CreateUninstallRegKey=yes
@@ -2220,6 +2224,13 @@ begin
       'The two usual reasons are the disk being full, or ' + AntivirusName + ' holding on to the files. ' +
       'Free up about 2 GB on this drive, and if the problem repeats, add this folder to the antivirus exclusions and try again:' + #13#10#13#10 +
       '    ' + ExpandConstant('{app}') + #13#10#13#10 +
+      'Details: ' + Raw
+  else if Code = 'BUSY' then
+    Result :=
+      'Another Satpuda Core Setup is already running on this computer, so this one stopped. ' +
+      'Nothing on this computer was changed.' + #13#10#13#10 +
+      'Close every Satpuda Core Setup window, wait a few seconds, then run the installer once. ' +
+      'What was already downloaded is kept.' + #13#10#13#10 +
       'Details: ' + Raw
   else if Code = 'LOCKED' then
     Result :=

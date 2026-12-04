@@ -1767,6 +1767,24 @@ def load_selected_printer() -> str:
     return PrinterManager.load_selected_printer()
 
 
+def explain_print_error(exc) -> str:
+    """The Windows printer errors a shop meets, in words the counter can act on; else the
+    error as it is. (4 Dec 2026: a dot matrix shop saw only "(1722, 'OpenPrinter', 'The RPC
+    server is unavailable.')".)"""
+    text = str(exc)
+    low = text.lower()
+    if "1722" in text or "rpc server is unavailable" in low:
+        return (text + " -- Windows could not reach its print service. Either the Print Spooler "
+                "on this PC has stopped (start it: Start > Services > Print Spooler > Start, or "
+                "restart the PC), or the printer is shared from another computer that is off "
+                "or not on this network (switch that computer on, or connect the printer to "
+                "this PC and choose it in Settings > Printer).")
+    if "1801" in text or "printer name is invalid" in low:
+        return (text + " -- the printer chosen in Settings > Printer is not on this PC any more "
+                "(renamed or removed). Choose the printer again there.")
+    return text
+
+
 def page_orientation_setting(print_settings: str) -> str:
     """"portrait" | "landscape" when Sumatra's -print-settings names one, else ""."""
     words = {w.strip().lower() for w in str(print_settings or '').split(',')}

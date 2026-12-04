@@ -19,6 +19,24 @@ _PID_FILE = "desktop_api.pid"
 _CLOSE_BACKUP_DONE = False
 # Bump when routes/payload change so the Tauri shell can replace a stale engine.
 API_REVISION = 69
+
+
+def _engine_file() -> tuple[str, int]:
+    """(path, modified time in whole seconds) of this engine's own exe; ("", 0) when run
+    from source. The app shell compares them with the exe it would start: an engine left
+    over from an earlier install answers with another file (or an older time) and is
+    replaced instead of being used (4 Dec 2026: a shop's engine stayed open after the app
+    closed, and a new install kept talking to it until the PC was restarted)."""
+    if not getattr(sys, "frozen", False):
+        return "", 0
+    try:
+        exe = os.path.abspath(sys.executable)
+        return exe, int(os.path.getmtime(exe))
+    except Exception:
+        return "", 0
+
+
+_ENGINE_EXE, _ENGINE_EXE_MTIME = _engine_file()
 _server: Optional[ThreadingHTTPServer] = None
 _server_thread: Optional[threading.Thread] = None
 _port = _DEFAULT_PORT
@@ -939,6 +957,8 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                         "revision": API_REVISION,
                         "python": f"{sys.version_info.major}.{sys.version_info.minor}",
                         "python_minor": sys.version_info.minor,
+                        "engine_exe": _ENGINE_EXE,
+                        "engine_exe_mtime": _ENGINE_EXE_MTIME,
                         "port": _port,
                         "db": _db.get("conn") is not None,
                         "db_path": _db.get("path") or "",

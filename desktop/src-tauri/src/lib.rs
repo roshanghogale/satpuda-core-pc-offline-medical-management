@@ -16,6 +16,100 @@ const API_PORT: u16 = 8765;
 /// Must match core.desktop_api.API_REVISION (settings + inventory/history pages).
 const REQUIRED_API_REVISION: u32 = 55;
 
+/// The engine dies with this window, however the window goes (4 Dec 2026, a shop:
+/// "the engine still stays open until the restart"). The X button already stops it
+/// below; this covers the rest -- the app crashing, WebView2 failing, Task Manager
+/// ending app.exe -- where no exit code runs. The engine is put in a Windows job
+/// that closes, and kills it, when this process ends. Processes the ENGINE starts
+/// (the installer from the Update button, the voice service) break away silently,
+/// so an update can still replace the app after it closes.
+#[cfg(windows)]
+mod engine_job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::sync::OnceLock;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimits {
+        per_process_user_time: i64,
+        per_job_user_time: i64,
+        limit_flags: u32,
+        minimum_working_set: usize,
+        maximum_working_set: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        basic: BasicLimits,
+        io: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+    const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK: u32 = 0x1000;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(job: *mut c_void, class: i32, info: *const c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+    }
+
+    /// The job handle, kept open for the life of the app (never closed by hand:
+    /// Windows closes it when the process ends, and that is the kill).
+    static JOB: OnceLock<usize> = OnceLock::new();
+
+    fn job() -> Option<*mut c_void> {
+        let h = *JOB.get_or_init(|| unsafe {
+            let h = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if h.is_null() {
+                return 0;
+            }
+            let mut info = ExtendedLimits::default();
+            info.basic.limit_flags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+            let ok = SetInformationJobObject(
+                h,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                &info as *const ExtendedLimits as *const c_void,
+                std::mem::size_of::<ExtendedLimits>() as u32,
+            );
+            if ok == 0 {
+                return 0;
+            }
+            h as usize
+        });
+        if h == 0 { None } else { Some(h as *mut c_void) }
+    }
+
+    pub fn tie_to_app(child: &Child) {
+        let Some(job) = job() else {
+            log::warn!("engine job: not available; the engine stops only on a normal close");
+            return;
+        };
+        let ok = unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as *mut c_void) };
+        if ok == 0 {
+            log::warn!("engine job: could not add the engine ({})", std::io::Error::last_os_error());
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod engine_job {
+    pub fn tie_to_app(_child: &std::process::Child) {}
+}
+
 struct ApiState {
     /// Child we spawned (kill on exit). None if engine was already running.
     child: Mutex<Option<Child>>,
@@ -116,6 +210,46 @@ fn api_is_current() -> bool {
     // Python 3.8 cannot load PEP 604 annotations (`str | None`).
     if let Some(minor) = v.get("python_minor").and_then(|x| x.as_u64()) {
         if minor < 10 {
+            return false;
+        }
+    }
+    engine_is_ours(&v)
+}
+
+/// A release app uses only the engine it ships: the same SatpudaEngine.exe, unchanged
+/// since that engine started. An engine left running by an earlier install (4 Dec 2026:
+/// it stayed open after the app closed, until the PC restarted) passed the revision
+/// check, and the new app went on printing with the old engine's code. Now it is
+/// stopped and ours is started. Run from source (no engine folder) nothing is compared.
+fn engine_is_ours(health: &serde_json::Value) -> bool {
+    let Some(dir) = engine_dir(&app_root()) else {
+        return true;
+    };
+    let ours = dir.join(engine_binary_name());
+    let theirs = health.get("engine_exe").and_then(|x| x.as_str()).unwrap_or("");
+    if theirs.is_empty() {
+        log::warn!("engine: the running engine does not say which file it is; replacing it");
+        return false;
+    }
+    let same_file = match (std::fs::canonicalize(&ours), std::fs::canonicalize(theirs)) {
+        (Ok(a), Ok(b)) => {
+            a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+        }
+        _ => false,
+    };
+    if !same_file {
+        log::warn!("engine: the running engine is {theirs}, not ours; replacing it");
+        return false;
+    }
+    let now = std::fs::metadata(&ours)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let then = health.get("engine_exe_mtime").and_then(|x| x.as_u64());
+    if let (Some(now), Some(then)) = (now, then) {
+        if now != then {
+            log::warn!("engine: SatpudaEngine.exe was replaced since the running engine started; replacing it");
             return false;
         }
     }
@@ -410,6 +544,7 @@ fn ensure_engine_running(state: &ApiState) -> Result<&'static str, String> {
             .map_err(|_| "engine lock poisoned".to_string())?;
         let root = app_root();
         let child = spawn_data_engine(&root)?;
+        engine_job::tie_to_app(&child);
         *guard = Some(child);
     }
 

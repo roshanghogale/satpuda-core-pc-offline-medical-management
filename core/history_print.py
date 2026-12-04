@@ -10,6 +10,16 @@ from typing import Any
 PRINT_ALL_SLOT = 2
 
 
+def _why(exc) -> str:
+    """A printer error in words the counter can act on (core.printer_manager)."""
+    try:
+        from core.printer_manager import explain_print_error
+
+        return explain_print_error(exc)
+    except Exception:
+        return str(exc)
+
+
 def _online_sales_for_print(
     from_iso: str, to_iso: str, schedule: str = ""
 ) -> list[dict[str, Any]]:
@@ -272,7 +282,7 @@ def save_bills_pdf(
                     raise RuntimeError("PDF could not be created (install Edge or Chrome).")
                 parts.extend(got)
             except Exception as exc:
-                failures.append(f"Sale {sale_id}: {exc}")
+                failures.append(f"Sale {sale_id}: {_why(exc)}")
     else:
         from bill_templates.classic import render_classic_bill_html_multi
 
@@ -558,7 +568,7 @@ def print_bills_batch(
                 )
                 pages += 1
             except Exception as exc:
-                failures.append(f"Sale {sale_id}: {exc}")
+                failures.append(f"Sale {sale_id}: {_why(exc)}")
             time.sleep(0.35)
         return pages, failures
 

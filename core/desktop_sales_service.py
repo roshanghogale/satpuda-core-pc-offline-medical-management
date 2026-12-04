@@ -2409,9 +2409,15 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
             "warnings": warnings,
         }
     except Exception as exc:
+        try:
+            from core.printer_manager import explain_print_error
+
+            why = explain_print_error(exc)
+        except Exception:
+            why = str(exc)
         return {
             "ok": False,
-            "error": f"Bill {bill_no or sale_id} print failed: {exc}",
+            "error": f"Bill {bill_no or sale_id} print failed: {why}",
             "sale_id": sale_id,
             "bill_no": bill_no,
             "code": "print_failed",

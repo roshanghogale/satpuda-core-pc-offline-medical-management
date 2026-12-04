@@ -984,6 +984,22 @@ $UserAgent      = 'SatpudaCoreInstaller'
 New-Dir $AppRoot
 New-Dir $CacheDir
 
+# One download into this cache at a time. Two Setups at once (4 Dec 2026, a shop
+# PC) appended the same chunk twice - a too-big file in one, "the process cannot
+# access the file ... .part" in the other. The installer's own SetupMutex stops a
+# second wizard; this also covers anything else that runs this script.
+$script:CacheMutex = $null
+$cacheBusy = $false
+try {
+    $script:CacheMutex = New-Object System.Threading.Mutex($false, 'Local\SatpudaCoreDownloadCache')
+    $owned = $false
+    try { $owned = $script:CacheMutex.WaitOne(3000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+    if ($owned) { Dbg 'download cache lock taken' } else { $cacheBusy = $true; $script:CacheMutex = $null }
+} catch {
+    Dbg ('download cache lock not available: ' + $_.Exception.Message)
+}
+if ($cacheBusy) { Fail 'BUSY' 'Another Satpuda Core Setup is already downloading on this computer.' }
+
 # A staging folder left over from a previous failed run is dead weight, and it
 # is also the thing that must never be mistaken for an install.
 if (Test-Path -LiteralPath $script:Staging) {
@@ -1556,9 +1572,17 @@ function Invoke-SegmentedDownload([string]$u, [int64]$total, [int]$segs, [int]$p
         $Queue = [System.Collections.Queue]::Synchronized((New-Object System.Collections.Queue))
         $todo  = 0
         for ($i = 0; $i -lt $count; $i++) {
-            $len = Get-FileLength ($prefix + $i)
+            $len  = Get-FileLength ($prefix + $i)
+            $want = $bounds[$i][1] - $bounds[$i][0] + 1
+            if ($len -gt $want) {
+                # Longer than its share of the file: something appended to it twice
+                # (two Setups at once, 4 Dec 2026). Never glue it in; fetch it again.
+                Dbg ('chunk ' + $i + ' is ' + $len + ' bytes, expected ' + $want + '; downloading it again')
+                try { Remove-Item -LiteralPath ($prefix + $i) -Force } catch { }
+                $len = 0
+            }
             $Sync['done' + $i] = $len
-            if ($len -lt ($bounds[$i][1] - $bounds[$i][0] + 1)) { $Queue.Enqueue($i); $todo++ }
+            if ($len -lt $want) { $Queue.Enqueue($i); $todo++ }
         }
         if ($todo -eq 0) { return $true }
 
@@ -1700,8 +1724,22 @@ function Join-Segments([int64]$total) {
     Step 'Putting the download together'
     if (Test-Path -LiteralPath $PartFile) { Remove-Item -LiteralPath $PartFile -Force -ErrorAction SilentlyContinue }
 
-    $out = New-Object System.IO.FileStream((Get-LongPath $PartFile), [System.IO.FileMode]::Create,
-               [System.IO.FileAccess]::Write, [System.IO.FileShare]::None, 1048576)
+    # An antivirus scanning the last .part can hold it for a few seconds ("being
+    # used by another process", 4 Dec 2026): wait for it rather than give up.
+    $out = $null
+    for ($try = 1; $null -eq $out; $try++) {
+        try {
+            $out = New-Object System.IO.FileStream((Get-LongPath $PartFile), [System.IO.FileMode]::Create,
+                       [System.IO.FileAccess]::Write, [System.IO.FileShare]::None, 1048576)
+        } catch {
+            if ($try -ge 15) {
+                Fail 'BUSY' ('The download could not be put together because another program is holding ' +
+                             $PartFile + ' (' + $_.Exception.Message + ')')
+            }
+            Dbg ('part file busy (try ' + $try + '): ' + $_.Exception.Message)
+            if (Wait-Cancellable 2000) { Exit-Clean 3 }
+        }
+    }
     try {
         $buf  = New-Object byte[] 1048576
         $done = [int64]0
