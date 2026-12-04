@@ -477,9 +477,31 @@ class Worker:
                 if self._stop.is_set():
                     self.cycle.close()
 
+    def _current_token(self, force_pair: bool = False) -> Optional[str]:
+        """This worker's store's key NOW (_loop runs inside _acting, so "active" is this
+        worker's store). A store session lasts 7 days; the token taken when the worker started
+        ran out mid-day and every push after it was refused "Invalid or expired token" (401)
+        until the app restarted -- the PC's bills never reached the server or the phone
+        (store 127 and two more, 4 Dec 2026). The session cache renews a token near its end;
+        force_pair re-pairs after a 401. Offline / no answer: the token held so far."""
+        try:
+            from core import server_api as api
+
+            # Never another store's key: _acting() is a no-op when this worker's store was
+            # removed from the PC, and "active" is then the registry's store.
+            if str(self.store_key or "").strip() and _active_store_key() != self.store_key:
+                return self.token
+            return api.store_token_for_active(force_pair=force_pair) or self.token
+        except Exception as exc:
+            log.debug("offline-first: store token not renewed: %s", exc)
+            return self.token
+
     def _run(self) -> None:
+        refused = False
         while not self._stop.is_set():
             wait = INTERVAL_IDLE
+            self.token = self._current_token(force_pair=refused)
+            refused = False
             try:
                 with client.bound_token(self.token):
                     self.last = self.cycle.run_once()
@@ -489,6 +511,9 @@ class Worker:
                 self.last = {"error": str(exc)}
                 if self._stop.is_set():
                     break                        # stopped (store switch): nothing more on this file
+                low = str(exc).lower()
+                refused = ("expired token" in low or "missing authorization" in low
+                           or "invalid or expired" in low)
                 try:
                     conn = self.cycle._c()
                     with write_batch(conn):
