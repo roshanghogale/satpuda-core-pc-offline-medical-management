@@ -32,6 +32,10 @@ CANDIDATES: tuple[tuple[str, float], ...] = (
     ("landscape", 8.5),
 )
 
+# The page the shop picked (owner, 16 Nov 2026: "A4 landscape choose kel tri vertical print
+# aali"): the picked page is kept, and only the font gets smaller until the table fits on it.
+CHOSEN_FONTS: tuple[float, ...] = (10.0, 9.5, 9.0, 8.5, 8.0, 7.5)
+
 PAD_MM = 1.5            # left + right padding of a cell, each
 
 NUMERIC = {"qty", "rate", "amount", "mrp", "total"}
@@ -172,6 +176,28 @@ def _allocate(cols: list[Col], pt: float, avail: float) -> list[float] | None:
     return widths
 
 
+def _squeeze(cols: list[Col], pt: float, avail: float) -> list[float]:
+    """Widths for a table wider than the page even at its smallest: the one-line columns
+    (dates, bill numbers, batches, numbers) keep their width -- squeezed, their text ran into
+    the next column -- and the text and signature columns, which wrap, give up the rest."""
+    widths = [_w(c, "least", pt) for c in cols]
+    over = sum(widths) - avail
+    flex = [i for i, c in enumerate(cols) if c.kind in ("text", "sign")]
+    floor = {i: (20.0 if cols[i].kind == "sign" else widths[i] * 0.55) for i in flex}
+    room = sum(widths[i] - floor[i] for i in flex)
+    if over > 0 and room > 0:
+        take = min(over, room)
+        for i in flex:
+            widths[i] -= take * (widths[i] - floor[i]) / room
+    total = sum(widths)
+    if total > avail:                                # nothing left to give: all of it, evenly
+        widths = [w * avail / total for w in widths]
+    elif total < avail and flex:
+        for i in flex:
+            widths[i] += (avail - total) / len(flex)
+    return widths
+
+
 def _pages(cols: list[Col], rows: list[list[str]], pt: float, widths: list[float],
            orient: str) -> float:
     """About how many pages the table takes: the row heights, from how often cells wrap."""
@@ -189,24 +215,38 @@ def _pages(cols: list[Col], rows: list[list[str]], pt: float, widths: list[float
     return total / page_h
 
 
-def fit(cols: list[Col], rows: list[list[str]] | None = None) -> tuple[str, float, list[float]]:
+def page_orientation(page_layout: str) -> str:
+    """"portrait" | "landscape" for the shop's Page layout choice; "" leaves it to fit()."""
+    pl = str(page_layout or "").strip().lower()
+    if pl.startswith("land"):
+        return "landscape"
+    if pl.startswith(("port", "styl")):
+        return "portrait"
+    return ""
+
+
+def fit(cols: list[Col], rows: list[list[str]] | None = None,
+        orientation: str = "") -> tuple[str, float, list[float]]:
     """(orientation, font size, column widths in mm that fill the page width).
 
     Of the pages and font sizes that hold the table, the one that prints it on the fewest
-    pages; a bigger font wins when it costs no more than a tenth more paper.
+    pages; a bigger font wins when it costs no more than a tenth more paper. With an
+    orientation given, that page is used whatever the table holds.
     """
     rows = rows or []
     tried = []
-    for orient, pt in CANDIDATES:
+    candidates = CANDIDATES
+    if orientation in ("portrait", "landscape"):
+        candidates = tuple((orientation, pt) for pt in CHOSEN_FONTS)
+    for orient, pt in candidates:
         avail = PORTRAIT_WIDTH_MM if orient == "portrait" else LANDSCAPE_WIDTH_MM
         widths = _allocate(cols, pt, avail)
         if widths is not None:
             tried.append((_pages(cols, rows, pt, widths, orient), orient, pt, widths))
     if not tried:
-        orient, pt = CANDIDATES[-1]
-        widths = _allocate(cols, pt, 10_000.0) or [_mm(c.least, pt) for c in cols]
-        scale = LANDSCAPE_WIDTH_MM / sum(widths)
-        return orient, pt, [w * scale for w in widths]
+        orient, pt = candidates[-1]
+        avail = LANDSCAPE_WIDTH_MM if orient == "landscape" else PORTRAIT_WIDTH_MM
+        return orient, pt, _squeeze(cols, pt, avail)
     fewest = min(t[0] for t in tried)
     ok = [t for t in tried if t[0] <= max(fewest * 1.1, fewest + 0.15)]
     # CANDIDATES is in order of preference: portrait before landscape, big type first.
@@ -241,8 +281,11 @@ def build_html(
     date_range: str,
     store: dict[str, Any] | None = None,
     printed_at: datetime | None = None,
+    orientation: str = "",
 ) -> tuple[str, str]:
-    """(html, orientation). Rows are the plain export rows, columns as exported."""
+    """(html, orientation). Rows are the plain export rows, columns as exported.
+
+    orientation "portrait" / "landscape" is the page the shop picked; "" picks one."""
     keep = [j for j, h in enumerate(headers) if str(h).strip().lower() not in DROPPED]
     headers = [str(headers[j]) for j in keep] + [SIGN_HEADER]
     body = []
@@ -254,7 +297,7 @@ def build_html(
         body.append(cells + [""])                   # the pharmacist signs here, on paper
 
     cols = plan_columns(headers, body)
-    orient, pt, widths = fit(cols, body)
+    orient, pt, widths = fit(cols, body, orientation)
     avail = sum(widths) or 1.0
     colgroup = "".join(f'<col style="width:{w / avail * 100:.2f}%">' for w in widths)
 
@@ -295,7 +338,6 @@ def build_html(
         ("Schedule", schedule_label or "All"),
         ("Period", date_range or "-"),
         ("Entries", str(len(body))),
-        ("Printed", when),
     ]
     meta_html = "".join(
         f'<span class="m"><span class="k">{_esc(k)}:</span> {_esc(v)}</span>' for k, v in meta

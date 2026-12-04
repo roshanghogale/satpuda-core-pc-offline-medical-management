@@ -99,6 +99,13 @@ def register_and_prepare(conn: sqlite3.Connection, *, head_revision: int, app_ve
                               int(blk["to_serial"]), int(blk["next_serial"]))
         except (KeyError, TypeError, ValueError):
             continue
+    # Sales bills and purchases are one series (numbers.NO_BLOCKS): a block of either handed
+    # back is used up here and given back to the server (the worker tries again if this fails).
+    numbers.retire_blocks(conn)
+    try:
+        numbers.give_back_retired(conn, client.release_block)
+    except Exception:
+        pass
     fy = current_fy()
     try:
         # Bills the server got some other way (a data import) may sit inside a block this
@@ -106,7 +113,7 @@ def register_and_prepare(conn: sqlite3.Connection, *, head_revision: int, app_ve
         client.give_back(fy, numbers.check_with_server(conn, fy, client.number_head))
     except Exception:
         pass                                     # an older server: the worker asks again
-    for kind, size in numbers.BLOCK_SIZE.items():
+    for kind, size in numbers.reserved_kinds().items():   # LAN Main / Counter PCs only
         if numbers.remaining(conn, kind, fy) < size // 2:
             _progress(progress_cb, f"Reserving {kind} numbers…")
             blk = client.number_block(kind, fy, size)
@@ -178,7 +185,7 @@ def status(conn: sqlite3.Connection) -> dict:
         from core.offline_first import numbers
 
         fy = current_fy()
-        out["numbers_left"] = {k: numbers.remaining(conn, k, fy) for k in numbers.BLOCK_SIZE}
+        out["numbers_left"] = {k: numbers.remaining(conn, k, fy) for k in numbers.reserved_kinds()}
     except Exception:
         pass
     return out

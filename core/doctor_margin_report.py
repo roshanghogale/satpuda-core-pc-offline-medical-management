@@ -486,30 +486,20 @@ def _fmt_date(iso: str) -> str:
 
 
 def header_lines(rep: dict[str, Any], generated: datetime | None = None) -> list[tuple[str, str]]:
-    """(label, value): what every file says above the table."""
+    """(label, value): what every file says above the table.
+
+    Only the basics (owner, 15 Nov 2026): no print date / time, no medicine types, no left-out
+    medicines, no display style, no cost formula -- the rows show the medicines themselves.
+    ``generated`` is kept for callers and no longer printed."""
     f = rep["filters"]
     mode = rep["mode"]
-    types = f["types"]
-    if mode == "injection":
-        inj = [t for t in types if is_injection(t)]
-        types_text = ", ".join(inj) if inj else "All injection types"
-    else:
-        # an injection type ticked in the Regular report counts like any other type
-        types_text = ", ".join(types) if types else "All non-injection types"
     t = rep["totals"]
     margin_word = "Doctor margin" if mode == "injection" else "Commission"
-    left_out = f.get("exclude") or []
     return [
-        ("Generated at", (generated or datetime.now()).strftime("%d/%m/%Y %H:%M")),
         ("Date range", f"{_fmt_date(f['from'])} to {_fmt_date(f['to'])}"),
         ("Doctor", f["doctor"] or "All doctors"),
-        ("Medicine types", types_text),
-    ] + ([("Left out medicines", ", ".join(left_out))] if left_out else []) + [
         ("Report mode", "Injection report" if mode == "injection" else "Regular medicine report"),
-        ("Display style", "Patient-wise detailed" if f["style"] == "detailed" else "Medicine-wise summary"),
-        ("Doctor commission", f"{_pct_text(rep['pct'])}%" if mode == "regular"
-         else f"{ALLOCATION_RULE} (commission % not used)"),
-        ("Purchase cost method", f"{METHOD}. {METHOD_NOTE}"),
+    ] + ([("Doctor commission", f"{_pct_text(rep['pct'])}%")] if mode == "regular" else []) + [
         ("Totals", f"Qty {_qty(t['qty'])} | Sale {t['amount']:.2f} | Cost {t['cost']:.2f} | "
                    f"Profit {t['profit']:.2f} | {margin_word} {t['commission']:.2f} | "
                    f"Store remaining {t['remaining']:.2f}"),

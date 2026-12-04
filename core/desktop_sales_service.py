@@ -2336,8 +2336,14 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
             except Exception:
                 pass
         row = conn.execute(
-            "SELECT id FROM sales WHERE id=?", (int(sale_id),)
+            "SELECT id, bill_no FROM sales WHERE id=?", (int(sale_id),)
         ).fetchone()
+        if row and not bill_no:
+            # A print from Sales History sends only the sale id: name the bill by its
+            # number in a failure, not by the id (4 Dec 2026).
+            from core.fy_serial import display_sales_bill_no
+
+            bill_no = display_sales_bill_no(str(row[1] or ""))
         if not row:
             try:
                 from core.sync_prefs import is_online_mode
@@ -2359,7 +2365,11 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
         used_dot_matrix = bool(_is_dot_matrix_printer_mode())
         # One bill at a time to the printer: two deferred prints of bills saved back to back
         # come out in the order they were saved, not interleaved.
-        _PRINT_LOCK.acquire()
+        if not _PRINT_LOCK.acquire(timeout=_PRINT_LOCK_WAIT_S):
+            raise RuntimeError(
+                "the previous bill is still printing (or a print window is open behind the app). "
+                "Close it, check the printer, then print again."
+            )
         try:
             html_path, pdf_path = _print_now(conn, sale_id, slot, mode, path)
         finally:
@@ -2409,6 +2419,8 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
 
 
 _PRINT_LOCK = threading.Lock()
+# A print never waits on the one before it for ever: it fails with a reason instead.
+_PRINT_LOCK_WAIT_S = 90
 
 
 def _print_now(conn, sale_id: int, slot: int, mode: str, path):
@@ -2418,7 +2430,7 @@ def _print_now(conn, sale_id: int, slot: int, mode: str, path):
         # Classic F9 — still routes to dot-matrix when Settings say so
         return print_bill_silent_with_slot(conn, sale_id, slot, db_path=path)
     # Classic F7/F8 — PrinterManager + bill_print_settings decide everything
-    return print_bill_with_slot(conn, sale_id, slot, hwnd_owner=0, db_path=path)
+    return print_bill_with_slot(conn, sale_id, slot, hwnd_owner=0, db_path=path, dialog_fallback=False)
 
 
 def _prints_without_dialog(mode: str) -> bool:

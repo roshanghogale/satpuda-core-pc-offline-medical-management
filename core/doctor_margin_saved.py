@@ -555,7 +555,6 @@ def export_report(conn, body: dict[str, Any]) -> dict[str, Any]:
         ("Doctor", "All doctors" if f["scope"] == "all" else f["doctor"]),
         ("Shown", VIEW_TEXT[f["view"]]),
         ("Profit", "Sale - purchase" if cfg["nafa"] == "sale" else "MRP value - purchase"),
-        ("Generated at", datetime.now().strftime("%d/%m/%Y %H:%M")),
     ]
     who = "all" if f["scope"] == "all" else "_".join(f["doctor"].replace(".", "").split())[:30]
     base = f"doctor_margin_{who}_{f['from']}_{f['to']}"

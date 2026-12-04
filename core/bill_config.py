@@ -371,6 +371,9 @@ class BillContext:
     previous_credit: float = 0.0
     due_amount: float = 0.0
     total_due: float = 0.0
+    # The customer owes nothing NOW (core.bill_output): no Prev Due / Bill Due / Total Due
+    # lines, whatever this bill recorded on the day it was made.
+    due_cleared_now: bool = False
     show_upi_qr: bool = False
     upi_qr_src: str = ""
     upi_qr_amount: float = 0.0

@@ -1,5 +1,8 @@
-"""Bill and purchase numbers from blocks reserved on the server; per-device numbers for returns,
-payments and write-offs.
+"""Number blocks reserved on the server; per-device numbers for returns, payments and
+write-offs. Sales bills (18 Nov 2026) and purchases (19 Nov 2026) no longer use blocks
+(``NO_BLOCKS``): each is one series, the next number after the highest one the copy knows;
+what follows about blocks holds only on a LAN Main / Counter PC (and for the blocks a device
+still held, which are given back).
 
 A block (for example sales 101-300 of FY 2026-27) is reserved while the PC is online; offline it
 prints from the block, so two devices never print the same number. The worker tops blocks up
@@ -21,6 +24,122 @@ import sqlite3
 from core.offline_first.schema import meta_get
 
 BLOCK_SIZE = {"sales": 200, "purchases": 50}
+# Kinds no block is reserved for any more. Sales bills are ONE series again (owner, 18 Nov 2026:
+# a PC printed SCB4171.. while the phone printed SCB4277..): a new bill takes the next number
+# after the highest bill this copy knows, and the server moves the later of two clashing bills.
+# Purchases followed (owner, 19 Nov 2026: a PC printed purchase 77 while the shop was at 129):
+# a new purchase takes the next number after the highest purchase this copy knows, and the
+# server moves the later of two clashing purchases (outbox._adopt_server_bill_no takes it).
+NO_BLOCKS = frozenset({"sales", "purchases"})
+_GIVE_BACK_KEY = "blocks_to_give_back"
+_GIVE_BACK_TRIES = 50
+
+
+def in_lan_role() -> bool:
+    """This PC is a Main PC with counters or a Counter PC (core/lan/config.py): those bill at
+    the same moment, so they keep the sales and purchase blocks (two copies must never print
+    one number)."""
+    try:
+        from core.lan import config as lan_config
+
+        return lan_config.role() in (lan_config.ROLE_MAIN, lan_config.ROLE_COUNTER)
+    except Exception:
+        return False
+
+
+def no_block_kinds() -> frozenset:
+    """The kinds this PC reserves no block for: sales and purchases, unless the PC is in a
+    LAN role."""
+    return frozenset() if in_lan_role() else NO_BLOCKS
+
+
+def sales_from_blocks() -> bool:
+    """True when a new sales bill is printed from this PC's sales block (LAN roles only)."""
+    return "sales" not in no_block_kinds()
+
+
+def purchases_from_blocks() -> bool:
+    """True when a new purchase is numbered from this PC's purchase block (LAN roles only)."""
+    return "purchases" not in no_block_kinds()
+
+
+def reserved_kinds() -> dict[str, int]:
+    """The kinds a block is still reserved for, with their size: none, except sales and
+    purchases on a LAN Main / Counter PC."""
+    skip = no_block_kinds()
+    return {k: v for k, v in BLOCK_SIZE.items() if k not in skip}
+
+
+def _pending_give_backs(conn: sqlite3.Connection) -> list[dict]:
+    import json
+
+    try:
+        got = json.loads(meta_get(conn, _GIVE_BACK_KEY) or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [d for d in got if isinstance(d, dict)] if isinstance(got, list) else []
+
+
+def retire_blocks(conn: sqlite3.Connection, kinds=None) -> list[dict]:
+    """Every block of ``kinds`` this device still holds numbers in is used up here (next_serial
+    past to_serial), so nothing is printed from it again and the number-head check no longer asks
+    about it; what was left is queued to be given back to the server (``give_back_retired``).
+    ``kinds`` defaults to ``no_block_kinds()``: nothing on a LAN Main / Counter PC.
+    Call inside the write transaction."""
+    import json
+
+    from core.offline_first.schema import meta_set
+
+    kinds = [str(k) for k in (no_block_kinds() if kinds is None else kinds)]
+    if not kinds:
+        return []
+    marks = ",".join("?" * len(kinds))
+    rows = conn.execute(
+        "SELECT kind, fy_start_year, from_serial, next_serial, to_serial FROM of_number_blocks "
+        f"WHERE kind IN ({marks}) AND next_serial <= to_serial ORDER BY kind, fy_start_year, from_serial",
+        kinds,
+    ).fetchall()
+    retired = []
+    for kind, fy, frm, nxt, to in rows:
+        conn.execute(
+            "UPDATE of_number_blocks SET next_serial=to_serial + 1 "
+            "WHERE kind=? AND fy_start_year=? AND from_serial=?",
+            (kind, int(fy), int(frm)),
+        )
+        retired.append({"kind": str(kind), "fy_start_year": int(fy), "from_serial": int(frm),
+                        "next_serial": int(nxt), "to_serial": int(to)})
+    if retired:
+        queue = _pending_give_backs(conn)
+        have = {(d.get("kind"), d.get("fy_start_year"), d.get("from_serial")) for d in queue}
+        queue += [d for d in retired if (d["kind"], d["fy_start_year"], d["from_serial"]) not in have]
+        meta_set(conn, _GIVE_BACK_KEY, json.dumps(queue))
+    return retired
+
+
+def give_back_retired(conn: sqlite3.Connection, release) -> int:
+    """Give back the blocks ``retire_blocks`` queued (``release(kind, fy, from_serial,
+    next_serial)`` = client.release_block), each once. A failure (offline, an older server) is
+    tried again on a later call, at most ``_GIVE_BACK_TRIES`` times -- the server gives back a
+    gone device's numbers by itself too. Talks to the server first, then writes the queue: the
+    caller wraps nothing around it but commits afterwards (or runs it in autocommit)."""
+    import json
+
+    from core.offline_first.schema import meta_set
+
+    queue = _pending_give_backs(conn)
+    if not queue:
+        return 0
+    keep, sent = [], 0
+    for d in queue:
+        try:
+            release(d["kind"], int(d["fy_start_year"]), int(d["from_serial"]), int(d["next_serial"]))
+            sent += 1
+        except Exception:
+            d["tries"] = int(d.get("tries") or 0) + 1
+            if d["tries"] < _GIVE_BACK_TRIES:
+                keep.append(d)
+    meta_set(conn, _GIVE_BACK_KEY, json.dumps(keep) if keep else None)
+    return sent
 
 
 def take_serial(conn: sqlite3.Connection, kind: str, fy_start_year: int):

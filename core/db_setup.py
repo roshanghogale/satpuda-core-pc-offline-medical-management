@@ -1136,11 +1136,55 @@ def ensure_recent_columns(conn) -> None:
     Each step is an ALTER only when the column is missing.
     """
     cur = conn.cursor()
+    try:
+        _migrate_base_table_columns(cur)
+    except Exception as e:
+        print(f"base table columns: {e}")
     _migrate_payment_allocations(cur)
     _migrate_return_credit(cur)
     _migrate_wholesale(cur)
     _migrate_profile_bank(cur)
     conn.commit()
+
+
+def _migrate_base_table_columns(cur):
+    """Every column the tables are made with today (_TABLES) that this store's file lacks.
+
+    A purchase on an Offline store made before v1.0.6 said "no such column: supplier_name"
+    (15 Nov 2026): that build added medicines.supplier_name in initialise(), which the engine
+    never runs on a store it opens, and the purchase save writes it. Columns are only ever
+    added (ALTER ... ADD COLUMN with the same type and constant default), never changed; one
+    a plain ALTER cannot add (key, NOT NULL with no default, a CURRENT_* default) is left.
+    """
+    mem = sqlite3.connect(":memory:")
+    try:
+        for sql in _TABLES:
+            mem.execute(sql)
+        tables = [r[0] for r in mem.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        for table in tables:
+            have = {r[1] for r in cur.execute(f"PRAGMA table_info({table})").fetchall()}
+            if not have:
+                continue
+            for _cid, col, col_type, notnull, dflt, pk in mem.execute(f"PRAGMA table_info({table})"):
+                if col in have or pk:
+                    continue
+                if dflt is not None and "CURRENT_" in str(dflt).upper():
+                    continue
+                if notnull and dflt is None:
+                    continue
+                spec = f"{col_type or ''}{f' DEFAULT {dflt}' if dflt is not None else ''}"
+                try:
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {spec}".rstrip())
+                except Exception as e:
+                    print(f"{table}.{col} column: {e}")
+        # Added by a migration, not in _TABLES: the stock a returned purchase line took off.
+        try:
+            _alter_if_missing(cur, 'purchase_return_items', 'stock_units', 'REAL')
+        except Exception as e:
+            print(f"purchase_return_items.stock_units column: {e}")
+    finally:
+        mem.close()
 
 
 def _migrate_payment_allocations(cur):

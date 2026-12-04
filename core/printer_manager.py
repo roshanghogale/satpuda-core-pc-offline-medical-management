@@ -1231,6 +1231,7 @@ class PrinterManager:
                     pdf_path, printer, copies=copies,
                     black_only=cls.is_black_only_print(cfg),
                     landscape='landscape' in (print_settings or '').lower(),
+                    orientation=page_orientation_setting(print_settings),
                 )
                 return
             except Exception as exc:
@@ -1358,6 +1359,7 @@ class PrinterManager:
         black_only: bool = False,
         landscape: bool = False,
         dpi_cap: int = 300,
+        orientation: str = '',
     ) -> None:
         """Print a PDF through Windows GDI: each page drawn as a picture on the printer.
 
@@ -1365,6 +1367,12 @@ class PrinterManager:
         printable area is fitted, a smaller one prints at its real size, centred
         across and from the top. Pages are rendered at no more than 300 dpi and
         stretched by the driver, so an A4 page stays near 25 MB instead of 100.
+
+        orientation "portrait" / "landscape" (reports) sets the job's page to it, whatever
+        the printer's own default is, and a page that still lies across the paper is turned
+        to fill it -- a printer left on Landscape in Windows printed an A4 vertical report
+        small in the middle of the sheet (16 Nov 2026). "" (bills) keeps the printer's
+        default, as before.
         """
         import pypdfium2 as pdfium
         import win32con
@@ -1372,8 +1380,8 @@ class PrinterManager:
         from PIL import ImageWin
 
         copies = max(1, min(int(copies or 1), 10))
-        dc = win32ui.CreateDC()
-        dc.CreatePrinterDC(printer_name)
+        orientation = (orientation or '').strip().lower()
+        dc = cls._open_printer_dc(printer_name, orientation)
         try:
             dpi_x = dc.GetDeviceCaps(win32con.LOGPIXELSX) or 300
             dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY) or 300
@@ -1388,8 +1396,15 @@ class PrinterManager:
                     render_dpi = min(dpi_cap, dpi_x)
                     img = page.render(scale=render_dpi / 72.0).to_pil()
                     img = img.convert('L' if black_only else 'RGB')
-                    turn = (landscape or w_pt > h_pt) and area_h > area_w
-                    if turn:
+                    if orientation in ('portrait', 'landscape'):
+                        page_across = w_pt > h_pt
+                        if page_across and area_h > area_w:
+                            img = img.rotate(90, expand=True)     # as Windows turns landscape
+                            w_pt, h_pt = h_pt, w_pt
+                        elif not page_across and area_w > area_h:
+                            img = img.rotate(-90, expand=True)    # back upright on the sheet
+                            w_pt, h_pt = h_pt, w_pt
+                    elif (landscape or w_pt > h_pt) and area_h > area_w:
                         img = img.rotate(90, expand=True)
                         w_pt, h_pt = h_pt, w_pt
                     # device size of the page at its real size, then shrink to fit
@@ -1419,6 +1434,39 @@ class PrinterManager:
             print_log(f'print_pdf_gdi OK printer="{printer_name}" pdf="{pdf_path}" pages={len(pages)} copies={copies}')
         except Exception:
             pass
+
+    @classmethod
+    def _open_printer_dc(cls, printer_name: str, orientation: str = ''):
+        """A printer DC; with orientation "portrait" / "landscape" its page is set to that,
+        on the printer's own default settings (paper, tray, quality) otherwise unchanged."""
+        import win32ui
+
+        if orientation in ('portrait', 'landscape'):
+            try:
+                import win32con
+                import win32gui
+                import win32print
+
+                handle = win32print.OpenPrinter(printer_name)
+                try:
+                    devmode = win32print.GetPrinter(handle, 2).get('pDevMode')
+                finally:
+                    win32print.ClosePrinter(handle)
+                if devmode is not None:
+                    devmode.Orientation = (win32con.DMORIENT_LANDSCAPE if orientation == 'landscape'
+                                           else win32con.DMORIENT_PORTRAIT)
+                    devmode.Fields |= win32con.DM_ORIENTATION
+                    hdc = win32gui.CreateDC('WINSPOOL', printer_name, devmode)
+                    return win32ui.CreateDCFromHandle(hdc)
+            except Exception as exc:
+                try:
+                    from core.print_log import print_log
+                    print_log(f'printer page {orientation} not set on "{printer_name}": {exc}', level='WARN')
+                except Exception:
+                    pass
+        dc = win32ui.CreateDC()
+        dc.CreatePrinterDC(printer_name)
+        return dc
 
     @classmethod
     def _save_raw_debug_copy(cls, data: bytes, printer_name: str) -> str:
@@ -1717,6 +1765,16 @@ def save_selected_printer(printer_name: str, **extra) -> None:
 
 def load_selected_printer() -> str:
     return PrinterManager.load_selected_printer()
+
+
+def page_orientation_setting(print_settings: str) -> str:
+    """"portrait" | "landscape" when Sumatra's -print-settings names one, else ""."""
+    words = {w.strip().lower() for w in str(print_settings or '').split(',')}
+    if 'landscape' in words:
+        return 'landscape'
+    if 'portrait' in words:
+        return 'portrait'
+    return ''
 
 
 def print_pdf_silently(pdf_path: str, printer_name: str | None = None, copies: int = 1) -> None:

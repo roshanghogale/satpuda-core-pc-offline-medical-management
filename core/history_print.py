@@ -552,6 +552,9 @@ def print_bills_batch(
                     # a nested {"print_slot_N": ...} would NOT survive, because
                     # bill_output resolves the slot from disk before applying it.
                     settings_override=render_settings,
+                    # A bill that does not print is listed in failures, never a hidden
+                    # print window (same rule as Print Sales 1 / 2, 4 Dec 2026).
+                    dialog_fallback=False,
                 )
                 pages += 1
             except Exception as exc:

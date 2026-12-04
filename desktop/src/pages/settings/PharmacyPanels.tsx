@@ -1190,6 +1190,27 @@ export function PharmacyPanel(props: Props) {
             Standard bills and dot matrix slips alike. Each print button (Sales Print
             Buttons) can use its own style.
           </Note>
+          {/* The slip's header style beside its footer style (owner, 4 Dec 2026: "move slip
+              style next to footer style in Bill Template, make it both place"). The same
+              setting as Paper & Copies > Advanced — dot matrix > Slip style. */}
+          <Field label="Dot matrix slip style">
+            <select
+              className="settings-input"
+              value={String(bill.dot_matrix_style || 'compact')}
+              onChange={(e) =>
+                setBill((b) => ({ ...b, dot_matrix_style: e.target.value }))
+              }
+            >
+              <option value="compact">New slip (no blessing, no GST, more medicines)</option>
+              <option value="classic">Old slip (blessing, GST INVOICE, GST, wish line)</option>
+            </select>
+          </Field>
+          <Note>
+            Dot matrix printer only: the Old slip has the top header like the PDF bill (shop
+            on the left; blessing, GST INVOICE and bill details on the right). Also in Paper
+            &amp; Copies → Advanced — dot matrix. Not used by the Bill of Supply (Micropro
+            style) and Dot matrix A6 templates.
+          </Note>
         </Frame>
         <Frame title="Print All copy labels">
           <Field label="Customer copy">

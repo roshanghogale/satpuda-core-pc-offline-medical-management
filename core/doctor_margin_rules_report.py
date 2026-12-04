@@ -332,7 +332,6 @@ def header_lines(rep: dict[str, Any]) -> list[tuple[str, str]]:
         ("Rate (on profit)", rep["rate_basis_text"]),
         ("Layout (on profit)", "Doctor-wise (product, qty, MRP, rate, total value)" if f["view"] == "doctor"
          else "Customer-wise product-batch-wise"),
-        ("Generated at", datetime.now().strftime("%d/%m/%Y %H:%M")),
     ]
 
 
@@ -485,7 +484,6 @@ def report_html(title: str, heads, bl: list[tuple], shop: dict[str, str] | None 
     css = (
         "@page{size:A4 portrait;margin:14mm 9mm 12mm 9mm;"
         f"@top-left{{content:{_css_str(shop['name'])};font:600 8pt Arial;color:#333}}"
-        f"@top-right{{content:{_css_str('Printed on : ' + printed)};font:8pt Arial;color:#333}}"
         "@bottom-right{content:'Page ' counter(page) ' of ' counter(pages);font:8pt Arial;color:#333}}"
         "@page :first{@top-left{content:none}@top-right{content:none}}"  # page 1 has the big heading
         "body{font-family:Arial,Segoe UI,sans-serif;font-size:7.5pt;color:#000;margin:0}"
@@ -512,7 +510,7 @@ def report_html(title: str, heads, bl: list[tuple], shop: dict[str, str] | None 
     )
     top = (f"<div class=top><div><div class=shop>{esc(shop['name'])}</div>"
            f"<div class=addr>{esc(shop['address'])}</div></div>"
-           f"<div class=printed>Printed on : {printed}</div></div>") if shop["name"] else ""
+           "</div>") if shop["name"] else ""
     return (f"<!DOCTYPE html><html><head><meta charset=UTF-8><title>{esc(title)}</title><style>{css}</style>"
             f"</head><body>{top}<h2>{esc(title)}{(' ' + esc(period)) if period else ''}</h2>"
             f"<table class=meta>{meta}</table>{''.join(body)}</body></html>")

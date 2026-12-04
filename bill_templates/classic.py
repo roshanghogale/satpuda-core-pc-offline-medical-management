@@ -968,6 +968,47 @@ def _a5_bill_note(layout: dict, count: int = 0) -> str:
     }.get(key, "1 A5 bill on A4 portrait — bottom half")
 
 
+def _page_rows(ctx) -> int:
+    """Medicine-table rows one bill prints: its lines, and its returns with their head and
+    total rows."""
+    returns = len(getattr(ctx, "returns", None) or [])
+    return len(ctx.items or []) + (returns + 2 if returns else 0)
+
+
+def _table_room_mm(ctx, settings, layout) -> float:
+    """With the one-row footer the medicine table takes the whole box under the header
+    except the footer (and the borders): its real room, more than table_h."""
+    if not (_sign_centred(settings) and settings.get("show_signature", True)
+            and not settings.get("compact_supplier_footer")):
+        return 0.0
+    upright = bool(settings.get("for_pdf_save"))
+    inv_h = _parse_layout_mm(layout.get("inv_h"))
+    top = _parse_layout_mm(layout.get("top_h"))
+    return max(0.0, inv_h - top - one_row_footer_mm(ctx, settings, layout, upright=upright) - 1.5)
+
+
+def _fit_header_layout(ctx, settings, layout, font_scale):
+    from bill_templates.header_fit import fit_header
+
+    show_name = settings.get("show_store_name", True)
+    blessing = settings.get("show_blessing", True) and not (
+        settings.get("hide_blessing") or settings.get("compact_supplier_footer"))
+    rows = int(settings.get("_batch_max_rows") or 0) or _page_rows(ctx)
+    try:
+        return fit_header(
+            name=(ctx.store_name or "").upper() if show_name else "",
+            profile_markup=_profile_lines(ctx, settings) + _left_panel_extra(ctx, settings),
+            meta_rows=_meta_rows(ctx, settings).count("<tr"),
+            blessing=bool(blessing),
+            item_rows=rows,
+            layout=layout,
+            font_scale=font_scale,
+            room_mm=_table_room_mm(ctx, settings, layout),
+        )
+    except Exception:
+        return layout, 1.0
+
+
 def render_classic_html(ctx: BillContext, settings: Dict[str, Any] | None = None) -> str:
     settings = settings or load_bill_print_settings()
     for_pdf_save = bool(settings.get("for_pdf_save"))
@@ -1018,6 +1059,10 @@ def render_classic_html(ctx: BillContext, settings: Dict[str, Any] | None = None
         copies_note += f" · fit {int(round(content_scale * 100))}%"
     if content_scale != 1.0:
         font_scale *= content_scale
+    # The header as tall as the shop's details (owner, 4 Dec 2026), see header_fit.
+    shop_scale = 1.0
+    if not settings.get("supplier_doc_compact"):
+        layout, shop_scale = _fit_header_layout(ctx, settings, layout, font_scale)
     border = max(0.5, min(2.0, float(settings.get("border_thickness", 1.0))))
     outer_border = round(border * 1.45, 2)
     grid_border = round(max(0.65, border * 0.9), 2)
@@ -1408,11 +1453,11 @@ def render_classic_html(ctx: BillContext, settings: Dict[str, Any] | None = None
     padding: 2mm 2.3mm 1mm;
     border-right: {grid_border:.2f}pt solid #000;
     line-height: 1.16;
-    font-size: {6.55 * font_scale:.2f}pt;
+    font-size: {6.55 * font_scale * shop_scale:.2f}pt;
     overflow: hidden;
   }}
   .shop-name {{
-    font-size: {12.6 * font_scale:.2f}pt;
+    font-size: {12.6 * font_scale * shop_scale:.2f}pt;
     line-height: 1;
     font-weight: 900;
     margin-bottom: 1.6mm;
@@ -2085,6 +2130,8 @@ def render_classic_bill_html_multi(
         "_batch_page_mode": page_mode,
         "_batch_page_align": page_align,
         "_batch_copies_note": copies_note,
+        # Every bill on the sheet shares one header height: the fullest one decides.
+        "_batch_max_rows": max(_page_rows(c) for c in contexts),
     })
 
 

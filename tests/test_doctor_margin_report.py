@@ -321,20 +321,23 @@ class TheFiles(Books):
             rows = self.csv_rows(style=style)
             labels = [r[0] for r in rows if r]
             self.assertEqual(rows[0], ["Doctor Margin Report"])
-            for want in ("Generated at", "Date range", "Doctor", "Medicine types", "Report mode",
-                         "Display style", "Doctor commission", "Purchase cost method", "Totals",
+            for want in ("Date range", "Doctor", "Report mode", "Doctor commission", "Totals",
                          "Totals by doctor", "TOTAL"):
                 self.assertIn(want, labels, (style, want))
-            head = dict(r[:2] for r in rows[1:10])
+            # Only the basics on top (owner, 15 Nov 2026): no print date / time, no formula.
+            for gone in ("Generated at", "Medicine types", "Display style", "Purchase cost method",
+                         "Left out medicines"):
+                self.assertNotIn(gone, labels, (style, gone))
+            head = dict(r[:2] for r in rows[1:rows.index([])])
             self.assertEqual(head["Date range"], "01/10/2026 to 06/10/2026")
             self.assertEqual(head["Doctor"], "All doctors")
             self.assertEqual(head["Doctor commission"], "10%")
-            self.assertIn("Scheme-adjusted effective purchase rate", head["Purchase cost method"])
             self.assertTrue(any(r and r[0].startswith("Estimated cost:") for r in rows))
             self.assertTrue(any(r and r[0].startswith("Loss:") for r in rows))
-        inj = dict(r[:2] for r in self.csv_rows(mode="injection")[1:10])
+        irows = self.csv_rows(mode="injection")
+        inj = dict(r[:2] for r in irows[1:irows.index([])])
         self.assertEqual(inj["Report mode"], "Injection report")
-        self.assertIn("100% of positive profit", inj["Doctor commission"])
+        self.assertNotIn("Doctor commission", inj)  # the injection report has no commission %
 
     def test_the_detailed_file_names_patients_and_bills(self):
         rows = self.csv_rows(style="detailed")
@@ -364,7 +367,7 @@ class TheFiles(Books):
         for word in PATIENTS + ("SB1", "SB10"):
             self.assertNotIn(word, cells)
         self.assertIn("Doctor Margin Report", cells)
-        self.assertIn("Medicine-wise summary", cells)
+        self.assertIn("Totals by doctor", cells)
         self.assertFalse(wb.properties.creator and "PATIENT" in wb.properties.creator)
 
         def fake_pdf(html, path, **_kw):
@@ -429,8 +432,9 @@ class TheFiles(Books):
         html = seen[0]
         self.assertNotIn("Flags", html)
         self.assertNotIn("Estimated cost", html)
-        self.assertIn("Left out medicines", html)
-        self.assertIn("CREAM W</td></tr>", html)  # the header line, not a table row
+        # the left-out list is not printed on top any more (owner, 15 Nov 2026)
+        self.assertNotIn("Left out medicines", html)
+        self.assertNotIn("CREAM W", html)
         rows = self.csv_rows()  # Excel / CSV keep them
         self.assertTrue(any("Flags" in r for r in rows))
         self.assertTrue(any("Estimated cost" in c for r in rows for c in r))

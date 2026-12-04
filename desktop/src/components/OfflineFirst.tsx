@@ -70,7 +70,11 @@ export function OfflineFirstPill() {
   const waiting = (st.noted || 0) + (st.waiting || 0) + (st.stock_moves_waiting || 0)
   const errRecent =
     st.last_error && st.last_error_at && Date.now() - Date.parse(st.last_error_at) < 60_000
-  const label = st.flagged
+  // The server refuses this build (server appBuildGate, owner 19 Nov 2026): not "no internet".
+  const updateNeeded = !!(errRecent && String(st.last_error).includes('update_required'))
+  const label = updateNeeded
+    ? 'Update the app to send bills'
+    : st.flagged
     ? `Sync: ${st.flagged} to check`
     : errRecent
       ? waiting
@@ -104,7 +108,14 @@ export function OfflineFirstPill() {
               {st.flagged} record(s) need a look (kept on the server, nothing lost).
             </div>
           ) : null}
-          {errRecent ? <div className="muted">Last try: {st.last_error}</div> : null}
+          {updateNeeded ? (
+            <div style={{ color: 'var(--danger, #c0392b)' }}>
+              {String(st.last_error).replace(/^.*update_required:\s*/, '')} Open Settings, Data &amp;
+              System, App Updates.
+            </div>
+          ) : errRecent ? (
+            <div className="muted">Last try: {st.last_error}</div>
+          ) : null}
           <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
             <button
               type="button"

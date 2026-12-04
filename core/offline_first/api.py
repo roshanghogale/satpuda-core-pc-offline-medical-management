@@ -111,9 +111,9 @@ def handle_post(path: str, body: dict, conn) -> Optional[tuple[int, dict]]:
                          "kind": "activate"})
         app_version = ""
         try:
-            from core.app_version import APP_VERSION
+            from core.app_version import version_label
 
-            app_version = str(APP_VERSION)
+            app_version = version_label()
         except Exception:
             pass
         threading.Thread(target=_run_activate, args=(app_version,), name="offline-first-activate",

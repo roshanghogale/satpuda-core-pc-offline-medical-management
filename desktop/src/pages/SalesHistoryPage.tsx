@@ -355,6 +355,13 @@ export function SalesHistoryPage({
       })
       return
     }
+    await printSaleById(saleId, slot, mode)
+  }
+
+  // The right-click Print Sales 1 / 2 / Silent Reprint used to send the bill and drop the
+  // answer, so a bill that did not print said nothing at all (owner, 4 Dec 2026: "sales
+  // history madhun printer connect asun pn print yet nahi"). Every print shows its outcome.
+  const printSaleById = async (saleId: number, slot: 1 | 2, mode: 'slot' | 'silent') => {
     try {
       const res = await printSalesBill({ sale_id: saleId, slot, mode })
       if (!res.ok) {
@@ -1115,19 +1122,19 @@ export function SalesHistoryPage({
           {
             label: 'Print Sales 1 (F7)',
             onClick: () => {
-              if (ctx) void printSalesBill({ sale_id: ctx.saleId, slot: 1, mode: 'slot' })
+              if (ctx) void printSaleById(ctx.saleId, 1, 'slot')
             },
           },
           {
             label: 'Print Sales 2 (F8)',
             onClick: () => {
-              if (ctx) void printSalesBill({ sale_id: ctx.saleId, slot: 2, mode: 'slot' })
+              if (ctx) void printSaleById(ctx.saleId, 2, 'slot')
             },
           },
           {
             label: 'Silent Reprint (F9)',
             onClick: () => {
-              if (ctx) void printSalesBill({ sale_id: ctx.saleId, slot: 2, mode: 'silent' })
+              if (ctx) void printSaleById(ctx.saleId, 2, 'silent')
             },
           },
           {

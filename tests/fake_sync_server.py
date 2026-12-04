@@ -103,16 +103,23 @@ class FakeV2Server:
     answers which numbers of a range are held, and a sale / purchase whose number another live
     bill already holds is quarantined (kept in ``quarantined``, not stored). Without it every
     block is 1..size and number-head finds nothing taken, as before.
+
+    ``renumber=True`` (with numbering) is the one-series server (sales 18 Nov, purchases 19 Nov
+    2026): a sale / purchase whose number another live bill holds is stored under the next free
+    number instead, and every sale / purchase upsert is answered with the stored number
+    (``result``: bill_no / purchase_no, display_..., renumbered_from when moved).
     """
 
-    def __init__(self, *, numbering: bool = False):
+    def __init__(self, *, numbering: bool = False, renumber: bool = False):
         self.docs: dict = {}            # (collection, id) -> doc
         self.feed: list = []            # changes, revision = index + 1
         self.last_seq: dict = {}        # install_id -> last seq taken
         self.pushed: list = []          # every event taken, in order
-        self.numbering = numbering
+        self.numbering = numbering or renumber
+        self.renumber = renumber
         self.blocks: list = []          # (install_id, kind, fy, from, to)
         self.quarantined: list = []     # events refused for a number already held
+        self.released: list = []        # (kind, fy, from_serial, next_serial) given back
 
     # -- bill numbers (numbering=True) ---------------------------------------------------
     _CODE = {"sales": "bill_no", "purchases": "purchase_no"}
@@ -165,6 +172,30 @@ class FakeV2Server:
         return bool(code) and any(c == col and i != lid and not d.get("deleted") and d.get(self._CODE[col]) == code
                                   for (c, i), d in self.docs.items())
 
+    def _move_to_next_number(self, col: str, ev: dict):
+        """The later of two bills on one number is stored under the next free number."""
+        from core.fy_serial import encode_purchase_no, encode_sales_bill_no, fy_start_year_in_code
+
+        doc = dict(ev.get("doc") or {})
+        sent = str(doc.get(self._CODE[col]) or "")
+        fy = fy_start_year_in_code(sent) or int(doc.get("fy_start_year") or 0)
+        n = max([0, *self.held(col, fy)]) + 1
+        doc[self._CODE[col]] = encode_sales_bill_no(n, fy) if col == "sales" else encode_purchase_no(n, fy)
+        doc["fy_serial"], doc["fy_start_year"] = n, fy
+        return {**ev, "doc": doc}, sent
+
+    def _stored_number(self, col: str, doc: dict, moved_from) -> dict:
+        from core.fy_serial import display_purchase_no, display_sales_bill_no
+
+        code = str(doc.get(self._CODE[col]) or "")
+        if col == "sales":
+            out = {"bill_no": code, "display_bill_no": display_sales_bill_no(code)}
+        else:
+            out = {"purchase_no": code, "display_purchase_no": display_purchase_no(code)}
+        if moved_from:
+            out["renumbered_from"] = moved_from
+        return out
+
     def _note(self, collection: str, local_id: int, operation: str, doc: dict) -> None:
         self.feed.append({"revision": len(self.feed) + 1, "collection": collection, "local_id": int(local_id),
                           "operation": operation, "doc": dict(doc), "entity_version": int(doc.get("version") or 1)})
@@ -181,11 +212,14 @@ class FakeV2Server:
                 return {"results": results, "last_seq": last, "missing_from": last + 1}
             op = ev.get("op")
             col = ev.get("collection")
+            moved_from = None
             if op == "upsert" and self._number_clash(col, dict(ev.get("doc") or {})):
-                self.quarantined.append(ev)
-                last = seq
-                results.append({"seq": seq, "outcome": "quarantined", "flag_code": "number_taken"})
-                continue
+                if not self.renumber:
+                    self.quarantined.append(ev)
+                    last = seq
+                    results.append({"seq": seq, "outcome": "quarantined", "flag_code": "number_taken"})
+                    continue
+                ev, moved_from = self._move_to_next_number(col, ev)
             if op == "stock":
                 pass
             else:
@@ -205,7 +239,10 @@ class FakeV2Server:
                     self._note(col, lid, "upsert", doc)
             self.pushed.append(ev)
             last = seq
-            results.append({"seq": seq, "outcome": "applied"})
+            answer = {"seq": seq, "outcome": "applied"}
+            if self.renumber and op == "upsert" and col in self._CODE:
+                answer["result"] = self._stored_number(col, dict(ev.get("doc") or {}), moved_from)
+            results.append(answer)
         self.last_seq[install_id] = last
         return {"results": results, "last_seq": last}
 
@@ -228,7 +265,7 @@ class FakeV2Server:
         @contextlib.contextmanager
         def _bound():
             saved = (client.push, client.changes, client.stock, client.install_id, client.number_block,
-                     client.head_revision, client.number_head)
+                     client.head_revision, client.number_head, client.release_block)
             client.push = lambda events, *_a, **_k: server.push(install_id, events)
             client.changes = lambda after, limit=200: server.changes(after, limit)
             client.stock = lambda ids=None: server.stock(ids)
@@ -236,10 +273,12 @@ class FakeV2Server:
             client.number_block = lambda kind, fy, size: server.number_block(install_id, kind, fy, size)
             client.head_revision = lambda: len(server.feed)
             client.number_head = lambda fy, ranges: server.number_head(fy, ranges)
+            client.release_block = lambda kind, fy, frm, nxt: server.released.append(
+                (kind, int(fy), int(frm), int(nxt))) or {}
             try:
                 yield server
             finally:
                 (client.push, client.changes, client.stock, client.install_id, client.number_block,
-                 client.head_revision, client.number_head) = saved
+                 client.head_revision, client.number_head, client.release_block) = saved
 
         return _bound()

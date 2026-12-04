@@ -158,12 +158,24 @@ class SyncCycle:
         client.give_back(fy, dropped)
         return dropped
 
+    def retire_sales_blocks(self) -> int:
+        """Sales bills and purchases are one series now (numbers.NO_BLOCKS): a sales or purchase
+        block this PC still holds is used up here and given back to the server once (a failure
+        is tried next cycle). Nothing on a LAN Main / Counter PC."""
+        conn = self._c()
+        with write_batch(conn):
+            retired = numbers.retire_blocks(conn)
+        for d in retired:
+            log.info("offline-first: %s numbers %s-%s are no longer reserved; given back",
+                     d["kind"], d["next_serial"], d["to_serial"])
+        return numbers.give_back_retired(conn, client.release_block)
+
     def top_up_numbers(self) -> None:
         from core.offline_first.runtime import current_fy
 
         conn = self._c()
         fy = current_fy()
-        for kind, size in numbers.BLOCK_SIZE.items():
+        for kind, size in numbers.reserved_kinds().items():
             if numbers.remaining(conn, kind, fy) < size // 2:
                 blk = client.number_block(kind, fy, size)
                 with write_batch(conn):
@@ -308,6 +320,10 @@ class SyncCycle:
         conn = self._c()
         schema.ensure_schema(conn) if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE name='of_meta'").fetchone() is None else None
+        try:
+            self.retire_sales_blocks()
+        except Exception as exc:                 # given back on a later cycle
+            log.debug("sales / purchase blocks: %s", exc)
         try:
             self.check_numbers()
         except Exception as exc:                 # offline: the blocks are used as they are

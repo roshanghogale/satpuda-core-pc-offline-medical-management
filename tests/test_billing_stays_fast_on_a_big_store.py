@@ -428,12 +428,21 @@ class TheBillNumber(unittest.TestCase):
         conn = _plain_store()
         schema.ensure_schema(conn)
         numbers.add_block(conn, "sales", 2026, 501, 700)
+        # Sales blocks are printed from on a LAN Main / Counter PC only (one series elsewhere,
+        # 18 Nov 2026): there the number still never reads every bill of the year.
         with mock.patch.object(sync_prefs, "get_sync_mode", return_value=sync_prefs.MODE_OFFLINE_FIRST), \
+                mock.patch.object(numbers, "in_lan_role", return_value=True), \
                 mock.patch("core.fy_serial.allocate_bill_number", side_effect=AssertionError("read all bills")):
             self.assertEqual(billing_service._allocate_bill_number(conn, "SCB", bill_date=DAY),
                              "SCB501/FY2026-27")
+        with mock.patch.object(sync_prefs, "get_sync_mode", return_value=sync_prefs.MODE_OFFLINE_FIRST), \
+                mock.patch.object(numbers, "in_lan_role", return_value=False):
+            # Not on a LAN: the year's highest number + 1, the block is left alone.
+            self.assertEqual(billing_service._allocate_bill_number(conn, "SCB", bill_date=DAY),
+                             "SCB1/FY2026-27")
         numbers.drop_taken(conn, 2026, {"sales": {"ranges": [{"to": 700, "taken": 700}]}})
-        with mock.patch.object(sync_prefs, "get_sync_mode", return_value=sync_prefs.MODE_OFFLINE_FIRST):
+        with mock.patch.object(sync_prefs, "get_sync_mode", return_value=sync_prefs.MODE_OFFLINE_FIRST), \
+                mock.patch.object(numbers, "in_lan_role", return_value=True):
             # Blocks used up: the year's highest number + 1, as before.
             self.assertEqual(billing_service._allocate_bill_number(conn, "SCB", bill_date=DAY),
                              "SCB1/FY2026-27")

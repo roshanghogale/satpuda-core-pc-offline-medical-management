@@ -518,7 +518,7 @@ export function ExportDialog({
               <fieldset className="export-fieldset">
                 <legend>Export style</legend>
                 <label className="muted" style={{ display: 'block', marginBottom: 4 }}>
-                  Page layout (PDF)
+                  Page layout (PDF and Print)
                 </label>
                 <select
                   className="settings-input"
@@ -706,7 +706,8 @@ export function ExportDialog({
                 {report === 'schedule_report' ? (
                   <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>
                     Print asks for the style first: Standard / Laser (A4
-                    report) or Dot Matrix.
+                    report) or Dot Matrix. The page is the Page layout chosen
+                    under Export style.
                   </p>
                 ) : (
                   <>

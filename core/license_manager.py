@@ -1001,12 +1001,18 @@ def _wholesale_store_key(store_key: str | None = None) -> str:
 
 
 def _lic_field(lic: dict, name: str):
-    """A field of the answer: top level first, then its ``store`` object (pairing answer)."""
+    """A field of the answer: top level first, then the pairing answer's ``license`` and
+    ``store`` objects. The pairing answer keeps the links (``retail_store``,
+    ``wholesale_store``) in ``license`` only: read from ``store`` alone, a wholesale store
+    paired by the Retail | Wholesale switch had no way back to its retail store
+    ("The server has not said which retail store this wholesale store belongs to") -- sync
+    lab, 19 Nov 2026."""
     if name in lic:
         return lic.get(name)
-    store = lic.get('store')
-    if isinstance(store, dict):
-        return store.get(name)
+    for part in ('license', 'store'):
+        sub = lic.get(part)
+        if isinstance(sub, dict) and name in sub:
+            return sub.get(name)
     return None
 
 
@@ -1015,7 +1021,8 @@ def speaks_about_wholesale(lic) -> bool:
     if not isinstance(lic, dict):
         return False
     store = lic.get('store') if isinstance(lic.get('store'), dict) else {}
-    return any(k in lic or k in store for k in _WHOLESALE_FIELDS)
+    inner = lic.get('license') if isinstance(lic.get('license'), dict) else {}
+    return any(k in lic or k in store or k in inner for k in _WHOLESALE_FIELDS)
 
 
 def wholesale_from_license(lic) -> bool:

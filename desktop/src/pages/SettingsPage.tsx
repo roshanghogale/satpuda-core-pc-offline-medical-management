@@ -252,7 +252,15 @@ export function SettingsPage({
         return
       }
       const b = await fetchSettingsBundle()
-      setBundle(b)
+      // The bundle has no payment lists; the Payments effect reads them once the bundle is
+      // ready. Two loads can overlap (page mount): the later one must not wipe a list the
+      // effect already put in, or Supplier Payment stays on "Loading payments…" until the
+      // Supplier / Customer switch is used (video lab, 23 Nov 2026).
+      setBundle((prev) => ({
+        ...b,
+        payments_customer: b.payments_customer ?? prev?.payments_customer,
+        payments_supplier: b.payments_supplier ?? prev?.payments_supplier,
+      }))
       const liveTheme = String(
         currentThemeRef.current || b.appearance.theme || '',
       ).trim()

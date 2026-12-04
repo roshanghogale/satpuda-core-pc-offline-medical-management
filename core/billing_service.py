@@ -78,20 +78,25 @@ def _allocate_bill_number(
     if prefix != "SCB":
         return _local()
 
-    # Offline-first: the number comes from a block this PC reserved on the server, so no
-    # other device can print it (core/offline_first/numbers.py). The year's highest local
-    # number is only needed when the blocks have run out.
+    # Offline-first: ONE series for every device (owner, 18 Nov 2026) -- the next number after
+    # the highest bill this copy knows. No block is reserved for sales any more (blocks gave the
+    # PC and the phone two series); a clash with another device's bill is settled by the server,
+    # which moves the later bill (core/offline_first/outbox.py adopts the moved number).
+    # A LAN Main / Counter PC bills at the same moment as the others: it keeps its sales block
+    # (numbers.sales_from_blocks) and only falls back to the local rule when the block runs out.
     try:
         from core.offline_first.runtime import is_active as _of_active
 
         if _of_active():
-            from core.fy_serial import encode_sales_bill_no, fy_start_year_for_date
-            from core.offline_first.numbers import take_serial
+            from core.offline_first import numbers as _of_numbers
 
-            fy = fy_start_year_for_date(bill_date)
-            serial = take_serial(conn, "sales", fy)
-            if serial is not None:
-                return encode_sales_bill_no(serial, fy)
+            if _of_numbers.sales_from_blocks():
+                from core.fy_serial import encode_sales_bill_no, fy_start_year_for_date
+
+                fy = fy_start_year_for_date(bill_date)
+                serial = _of_numbers.take_serial(conn, "sales", fy)
+                if serial is not None:
+                    return encode_sales_bill_no(serial, fy)
             return _local()
     except Exception as exc:
         print(f"[billing] offline-first number: {exc}")

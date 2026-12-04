@@ -13,12 +13,15 @@ ever deleted on this side.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 from core.offline_first.schema import meta_get, meta_set
+
+log = logging.getLogger(__name__)
 
 ORDER = (
     "customers", "suppliers", "doctors", "medicines", "general_products",
@@ -272,6 +275,269 @@ def _note_server_copy(conn: sqlite3.Connection, seq: int) -> None:
         pass
 
 
+RENUMBERED_KEY = "renumbered_bills"
+_RENUMBERED_KEEP = 50
+
+
+def _adopt_server_bill_no(conn: sqlite3.Connection, seq: int, result) -> Optional[dict]:
+    """The server stored this PC's sales bill under another number: another device's bill
+    reached it first with the same number (sales bills are one series, 18 Nov 2026). The local
+    bill and its returns take the stored number, with capture off -- the server has it already.
+    The move is kept in of_meta ``renumbered_bills`` (last 50) for a notice. Call inside the
+    write transaction."""
+    if not isinstance(result, dict):
+        return None
+    row = conn.execute(
+        "SELECT collection, op, local_id FROM of_events WHERE seq=?", (int(seq),)
+    ).fetchone()
+    if not row or row[1] != "upsert" or row[2] is None:
+        return None
+    if row[0] == "purchases":
+        return _adopt_server_purchase_no(conn, int(row[2]), result)
+    if row[0] != "sales":
+        return None
+    new_no = str(result.get("bill_no") or "").strip()
+    if not new_no:
+        return None
+    sale_id = int(row[2])
+    cur = conn.execute("SELECT bill_no, bill_date FROM sales WHERE id=?", (sale_id,)).fetchone()
+    if not cur:
+        return None
+    old_no = str(cur[0] or "")
+    if old_no == new_no:
+        return None
+    from core.fy_serial import (
+        display_sales_bill_no,
+        fy_start_year_in_code,
+        patch_sale_fy_fields,
+    )
+
+    flag = conn.execute("SELECT v FROM of_flags WHERE k='capture'").fetchone()
+    conn.execute("UPDATE of_flags SET v='0' WHERE k='capture'")
+    try:
+        try:
+            conn.execute("UPDATE sales SET bill_no=? WHERE id=?", (new_no, sale_id))
+        except sqlite3.IntegrityError as exc:
+            # A bill already pulled here holds that number: leave this one as it is; the next
+            # pull of this bill from the server writes it.
+            log.warning("offline-first: bill %s was stored on the server as %s but that number "
+                        "is taken here: %s", old_no, new_no, exc)
+            return None
+        when = cur[1]
+        fy = fy_start_year_in_code(new_no)
+        patch_sale_fy_fields(conn.cursor(), sale_id, new_no,
+                             f"{fy}-04-01" if fy else (str(when or "")[:10] or None))
+        ret_cols = {str(c[1]) for c in conn.execute("PRAGMA table_info(sales_returns)")}
+        if "bill_no" in ret_cols:
+            conn.execute("UPDATE sales_returns SET bill_no=? WHERE sale_id=?", (new_no, sale_id))
+    finally:
+        conn.execute("UPDATE of_flags SET v=? WHERE k='capture'", (flag[0] if flag else "1",))
+    sent_as = str(result.get("renumbered_from") or old_no)
+    log.warning("offline-first: bill %s was stored on the server as %s (another device's bill had "
+                "the number)", display_sales_bill_no(old_no), display_sales_bill_no(new_no))
+    moved = {"sale_id": sale_id, "from": display_sales_bill_no(sent_as),
+             "to": str(result.get("display_bill_no") or display_sales_bill_no(new_no)), "at": _now()}
+    _note_renumbered(conn, moved)
+    try:
+        from core.sync_status import note_collection_change
+
+        note_collection_change("sales")
+    except Exception:
+        pass
+    return moved
+
+
+def _set_purchase_no(conn: sqlite3.Connection, purchase_id: int, new_no: str, when) -> None:
+    """Write a purchase's new number, its FY year + serial, and the number on its returns
+    (purchase_returns link by purchase_id; a copy that keeps the number text too gets it).
+    The caller turns capture off."""
+    from core.fy_serial import fy_start_year_in_code, patch_purchase_fy_fields
+
+    conn.execute("UPDATE purchases SET purchase_no=? WHERE id=?", (new_no, int(purchase_id)))
+    fy = fy_start_year_in_code(new_no)
+    patch_purchase_fy_fields(conn.cursor(), int(purchase_id), new_no,
+                             f"{fy}-04-01" if fy else (str(when or "")[:10] or None))
+    ret_cols = {str(c[1]) for c in conn.execute("PRAGMA table_info(purchase_returns)")}
+    if "purchase_no" in ret_cols:
+        conn.execute("UPDATE purchase_returns SET purchase_no=? WHERE purchase_id=?",
+                     (new_no, int(purchase_id)))
+
+
+def _full_purchase_no(code: str, old_no: str, when) -> str:
+    """'130' -> '130/FY2026-27' (the year of the number this PC had, else of the date)."""
+    from core.fy_serial import (
+        display_purchase_no,
+        encode_purchase_no,
+        fy_start_year_for_date,
+        fy_start_year_in_code,
+    )
+
+    if fy_start_year_in_code(code):
+        return code
+    disp = display_purchase_no(code)
+    if not disp.isdigit():
+        return code
+    fy = fy_start_year_in_code(old_no) or fy_start_year_for_date(str(when or "")[:10] or None)
+    return encode_purchase_no(int(disp), fy)
+
+
+def _adopt_server_purchase_no(conn: sqlite3.Connection, purchase_id: int, result: dict) -> Optional[dict]:
+    """The server stored this PC's purchase under another number (purchases are one series,
+    19 Nov 2026): another device's purchase reached it first with the same number. The local
+    purchase (and its returns, which follow by purchase_id) takes the stored number, with
+    capture off -- the server has it already. Kept in ``renumbered_bills`` like a bill move."""
+    from core.fy_serial import display_purchase_no
+
+    got = str(result.get("purchase_no") or "").strip()
+    if not got:
+        return None
+    cur = conn.execute("SELECT purchase_no, purchase_date FROM purchases WHERE id=?",
+                       (int(purchase_id),)).fetchone()
+    if not cur:
+        return None
+    old_no, when = str(cur[0] or ""), cur[1]
+    if old_no.upper().startswith("APU"):
+        return None                              # a draft keeps its draft number
+    new_no = _full_purchase_no(got, old_no, when)
+    if new_no == old_no:
+        return None
+    flag = conn.execute("SELECT v FROM of_flags WHERE k='capture'").fetchone()
+    conn.execute("UPDATE of_flags SET v='0' WHERE k='capture'")
+    try:
+        try:
+            _set_purchase_no(conn, purchase_id, new_no, when)
+        except sqlite3.IntegrityError as exc:
+            # A purchase already pulled here holds that number: leave this one; the next
+            # pull of this purchase from the server writes it.
+            log.warning("offline-first: purchase %s was stored on the server as %s but that number "
+                        "is taken here: %s", old_no, new_no, exc)
+            return None
+    finally:
+        conn.execute("UPDATE of_flags SET v=? WHERE k='capture'", (flag[0] if flag else "1",))
+    sent_as = str(result.get("renumbered_from") or old_no)
+    log.warning("offline-first: purchase %s was stored on the server as %s (another device's "
+                "purchase had the number)", display_purchase_no(old_no), display_purchase_no(new_no))
+    moved = {"kind": "purchase", "purchase_id": int(purchase_id), "from": display_purchase_no(sent_as),
+             "to": str(result.get("display_purchase_no") or display_purchase_no(new_no)), "at": _now()}
+    _note_renumbered(conn, moved)
+    try:
+        from core.sync_status import note_collection_change
+
+        note_collection_change("purchases")
+    except Exception:
+        pass
+    return moved
+
+
+def make_room_for_pulled_purchase(conn: sqlite3.Connection, purchase_id, purchase_no) -> Optional[dict]:
+    """A pulled purchase is about to be written as ``purchase_no`` with INSERT OR REPLACE, and
+    purchases.purchase_no is UNIQUE: a DIFFERENT local purchase holding that number would be
+    deleted by it. That local purchase moves first to the next free local number (the highest
+    this copy knows + 1), with capture off, and the move is kept for a notice. Its queued event
+    may still carry the old number -- the server files it again and ``_adopt_server_purchase_no``
+    takes the answer. Returns the move or None."""
+    from core.fy_serial import allocate_purchase_number, display_purchase_no
+
+    code = str(purchase_no or "").strip()
+    try:
+        pid = int(purchase_id or 0)
+    except (TypeError, ValueError):
+        return None
+    if not code:
+        return None
+    row = conn.execute("SELECT id, purchase_date FROM purchases WHERE purchase_no=? AND id<>?",
+                       (code, pid)).fetchone()
+    if not row:
+        return None
+    local_id, when = int(row[0]), row[1]
+    if code.upper().startswith("APU"):
+        new_no = allocate_purchase_number(conn, None, prefix="APU")
+    else:
+        new_no = allocate_purchase_number(conn, str(when or "")[:10] or None)
+    if not new_no or new_no == code:
+        return None
+    has_flags = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='of_flags'").fetchone()
+    flag = conn.execute("SELECT v FROM of_flags WHERE k='capture'").fetchone() if has_flags else None
+    if has_flags:
+        conn.execute("UPDATE of_flags SET v='0' WHERE k='capture'")
+    try:
+        _set_purchase_no(conn, local_id, new_no, when)
+    finally:
+        if has_flags:
+            conn.execute("UPDATE of_flags SET v=? WHERE k='capture'", (flag[0] if flag else "1",))
+    log.warning("offline-first: purchase %s here was moved to %s (a purchase from another device has "
+                "the number)", display_purchase_no(code), display_purchase_no(new_no))
+    moved = {"kind": "purchase", "purchase_id": local_id, "from": display_purchase_no(code),
+             "to": display_purchase_no(new_no), "at": _now(), "why": "pulled"}
+    _note_renumbered(conn, moved)
+    return moved
+
+
+def _note_renumbered(conn: sqlite3.Connection, moved: dict) -> None:
+    """Keep a bill move in of_meta ``renumbered_bills`` (last 50), when the copy has of_meta."""
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='of_meta'").fetchone():
+            return
+        try:
+            kept = json.loads(meta_get(conn, RENUMBERED_KEY) or "[]")
+            if not isinstance(kept, list):
+                kept = []
+        except (TypeError, ValueError):
+            kept = []
+        kept.append(moved)
+        meta_set(conn, RENUMBERED_KEY, json.dumps(kept[-_RENUMBERED_KEEP:]))
+    except sqlite3.Error as exc:
+        log.warning("offline-first: noting a moved bill: %s", exc)
+
+
+def make_room_for_pulled_bill(conn: sqlite3.Connection, sale_id, bill_no) -> Optional[dict]:
+    """A pulled sale (server or LAN handover) is about to be written as ``bill_no`` with
+    INSERT OR REPLACE, and sales.bill_no is UNIQUE: a DIFFERENT local sale holding that number
+    would be deleted by it. That local sale is moved first to the next free local number
+    (the highest this copy knows + 1), with capture off, and the move is kept for a notice.
+    An event of it already queued may still carry the old number -- the server files it again
+    on push and ``_adopt_server_bill_no`` takes the server's answer. Returns the move or None."""
+    import re
+
+    code = str(bill_no or "").strip()
+    try:
+        sid = int(sale_id or 0)
+    except (TypeError, ValueError):
+        return None
+    if not code:
+        return None
+    row = conn.execute("SELECT id, bill_date FROM sales WHERE bill_no=? AND id<>?", (code, sid)).fetchone()
+    if not row:
+        return None
+    local_id, when = int(row[0]), row[1]
+    from core.fy_serial import allocate_bill_number, display_sales_bill_no, patch_sale_fy_fields
+
+    m = re.match(r"[A-Za-z]+", code)
+    prefix = m.group(0).upper() if m else "SCB"
+    new_no = allocate_bill_number(conn, prefix, bill_date=(str(when or "")[:10] or None))
+    if not new_no or new_no == code:
+        return None
+    has_flags = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='of_flags'").fetchone()
+    flag = conn.execute("SELECT v FROM of_flags WHERE k='capture'").fetchone() if has_flags else None
+    if has_flags:
+        conn.execute("UPDATE of_flags SET v='0' WHERE k='capture'")
+    try:
+        conn.execute("UPDATE sales SET bill_no=? WHERE id=?", (new_no, local_id))
+        patch_sale_fy_fields(conn.cursor(), local_id, new_no, str(when or "")[:10] or None)
+        ret_cols = {str(c[1]) for c in conn.execute("PRAGMA table_info(sales_returns)")}
+        if "bill_no" in ret_cols:
+            conn.execute("UPDATE sales_returns SET bill_no=? WHERE sale_id=?", (new_no, local_id))
+    finally:
+        if has_flags:
+            conn.execute("UPDATE of_flags SET v=? WHERE k='capture'", (flag[0] if flag else "1",))
+    log.warning("offline-first: bill %s here was moved to %s (a bill from another device has the number)",
+                display_sales_bill_no(code), display_sales_bill_no(new_no))
+    moved = {"sale_id": local_id, "from": display_sales_bill_no(code), "to": display_sales_bill_no(new_no),
+             "at": _now(), "why": "pulled"}
+    _note_renumbered(conn, moved)
+    return moved
+
+
 _RETURN_PARTY = {"sales_returns": ("sales_return_items", "customer_id"),
                  "purchase_returns": ("purchase_return_items", "supplier_id")}
 
@@ -365,6 +631,10 @@ def apply_push_answer(conn: sqlite3.Connection, answer: dict) -> dict:
         )
         if (stored or outcome) in ("applied", "flagged", "duplicate_uuid"):
             _note_server_copy(conn, seq)
+        if (stored or outcome) in ("applied", "flagged"):
+            moved = _adopt_server_bill_no(conn, seq, r.get("result"))
+            if moved:
+                out.setdefault("renumbered", []).append(moved)
         # The server put stock straight for a clash (another device's copy replaced, a return of
         # a deleted bill): this PC's figure for those medicines is taken from the server again.
         for fix in r.get("stock_fix") or []:

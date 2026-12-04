@@ -1921,6 +1921,19 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     local_auto = int(row_a[0] or 0) if row_a else 0
                 except Exception:
                     local_auto = 0
+                # sales.bill_no is UNIQUE: INSERT OR REPLACE below would DELETE a different
+                # local bill holding the same number (two devices, one series). That bill is
+                # moved to the next free local number first; it only runs on a real clash.
+                try:
+                    from core.offline_first.outbox import make_room_for_pulled_bill
+
+                    make_room_for_pulled_bill(conn, sale_id, data.get('bill_no'))
+                except Exception as exc:
+                    print(f'[SYNC] pulled bill number clash: {exc}')
+                    if data.get('bill_no') and cur.execute(
+                            'SELECT 1 FROM sales WHERE bill_no=? AND id<>?',
+                            (data.get('bill_no'), sale_id)).fetchone():
+                        raise                     # never let the REPLACE delete that bill
                 if _sale_stock_affects(local_is_autosave=local_auto):
                     _restore_sale_items_stock(cur, sale_id)
                 cur.execute('DELETE FROM sales_items WHERE sale_id=?', (sale_id,))
@@ -2050,6 +2063,20 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                         data.get('supplier_phone'),
                         data.get('created_at'),
                     ))
+                # purchases.purchase_no is UNIQUE: INSERT OR REPLACE below would DELETE a
+                # different local purchase holding the same number (two devices, one purchase
+                # series since 19 Nov 2026). That purchase moves to the next free local number
+                # first; it only runs on a real clash.
+                try:
+                    from core.offline_first.outbox import make_room_for_pulled_purchase
+
+                    make_room_for_pulled_purchase(conn, purchase_id, data.get('purchase_no'))
+                except Exception as exc:
+                    print(f'[SYNC] pulled purchase number clash: {exc}')
+                    if data.get('purchase_no') and cur.execute(
+                            'SELECT 1 FROM purchases WHERE purchase_no=? AND id<>?',
+                            (data.get('purchase_no'), purchase_id)).fetchone():
+                        raise                     # never let the REPLACE delete that purchase
                 try:
                     from core.purchase_service import _reverse_stock_for_purchase
                     cur.execute(
@@ -2127,6 +2154,11 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     f"VALUES ({placeholders})",
                     insert_vals,
                 )
+                from core.fy_serial import stamp_pulled_fy_fields
+                stamp_pulled_fy_fields(cur, 'purchases', purchase_id, data.get('purchase_no'),
+                                       data.get('purchase_date'),
+                                       fy_start_year=data.get('fy_start_year'),
+                                       fy_serial=data.get('fy_serial'))
                 for item in data.get('items') or []:
                     medicine_id = int(_line_medicine_id(item))
                     if medicine_id > 0:

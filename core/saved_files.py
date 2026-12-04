@@ -68,7 +68,16 @@ def _save_roots() -> list[str]:
     """Folders whose files Open / Show in folder accept. The shop's save folder holds its
     Bills\\<day>, Purchase Bills, Returns and Exports sub-folders, and the files saved
     before them (reports, supplier_docs, sales_returns, bills at its top level)."""
-    roots = [reports_dir()]
+    # Owner, 4 Dec 2026: "alert and monitoring chya files ... pdf save keli tr te opench nahi
+    # hot". A file the Exports folder refused goes to fallback_dir(), which was not a root,
+    # so once the app restarted (the in-memory saved list is gone) Open said "That file
+    # cannot be opened from here". And reports_dir() makes its folder: on a PC where Windows
+    # guards Documents that raised, and Open failed for every file.
+    roots = [fallback_dir()]
+    try:
+        roots.append(reports_dir())
+    except Exception:
+        pass
     try:
         from core.bill_save_prefs import resolve_sales_bill_save_dir
 
