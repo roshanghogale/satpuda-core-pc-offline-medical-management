@@ -417,6 +417,9 @@ class BillContext:
     # Multi-page dot matrix / PDF pagination (0-based index, total page count).
     page_index: int = 0
     page_count: int = 1
+    # Every medicine of the bill, on each carry-forward page (items holds only the page's):
+    # the GST slip works the whole bill's tax out from them. Empty = items is the whole bill.
+    bill_items: List[BillItem] = field(default_factory=list)
     # Supplier documents (purchase return, reorder): override invoice title / ref line.
     document_title: str = ""
     reference_line: str = ""

@@ -1376,6 +1376,18 @@ export function PharmacyPanel(props: Props) {
               }
             />
           </Field>
+          {/* Owner, 4 Dec 2026: a slip printed "Subject to the CLINIC Jurisdiction" from an
+              address ending "near muktai clinic"; the shop's own says BULDHANA. */}
+          <Field label="Jurisdiction town (Subject to the … Jurisdiction)">
+            <input
+              className="settings-input"
+              placeholder="Empty = the district in the shop address"
+              value={String(bill.jurisdiction_city ?? '')}
+              onChange={(e) =>
+                setBill((b) => ({ ...b, jurisdiction_city: e.target.value }))
+              }
+            />
+          </Field>
           <Note>
             Uncheck “Print on bill” to hide Shree Ganeshay Namah. Same option is
             under Bill Fields → Invoice header.

@@ -190,6 +190,40 @@ def jurisdiction_city(address: Any) -> str:
     return ""
 
 
+# Maharashtra's districts, for "Subject to the BULDHANA Jurisdiction" (owner, 4 Dec 2026:
+# a Nandura shop whose address ends "near muktai clinic" printed "the CLINIC
+# Jurisdiction"; its own slip says BULDHANA, the district named in the address).
+DISTRICTS = (
+    "AHMEDNAGAR", "AHILYANAGAR", "AKOLA", "AMRAVATI", "AURANGABAD", "SAMBHAJINAGAR", "BEED",
+    "BHANDARA", "BULDHANA", "BULDANA", "CHANDRAPUR", "DHULE", "GADCHIROLI", "GONDIA", "HINGOLI",
+    "JALGAON", "JALNA", "KOLHAPUR", "LATUR", "MUMBAI", "NAGPUR", "NANDED", "NANDURBAR", "NASHIK",
+    "NASIK", "OSMANABAD", "DHARASHIV", "PALGHAR", "PARBHANI", "PUNE", "RAIGAD", "RATNAGIRI",
+    "SANGLI", "SATARA", "SINDHUDURG", "SOLAPUR", "THANE", "WARDHA", "WASHIM", "YAVATMAL",
+)
+
+
+def typed_jurisdiction(settings: Optional[dict]) -> str:
+    """The town the shop typed in Bill Text Lines ("" = work it out)."""
+    return str((settings or {}).get("jurisdiction_city") or "").strip().upper()
+
+
+def district_in(address: Any) -> str:
+    """The last Maharashtra district named in the address, "" when there is none."""
+    text = str(address or "").upper()
+    best, at = "", -1
+    for name in DISTRICTS:
+        for m in re.finditer(r"\b" + name + r"\b", text):
+            if m.start() > at:
+                best, at = name, m.start()
+    return best
+
+
+def gst_slip_jurisdiction(ctx: Any, settings: Optional[dict]) -> str:
+    """The GST slip's town: typed, else the district in the address, else the old rule."""
+    return (typed_jurisdiction(settings) or district_in(getattr(ctx, "address", ""))
+            or jurisdiction_city(getattr(ctx, "address", "")))
+
+
 def item_rows(ctx: Any) -> list[dict[str, str]]:
     """One dict per printed row: the medicines, then the returns settled in this bill."""
     rows: list[dict[str, str]] = []
@@ -346,7 +380,7 @@ def footer(ctx: Any, settings: dict) -> dict[str, str]:
     if getattr(ctx, "is_continued", False):
         return {}
     on = lambda key: bool(settings.get(key, True))  # noqa: E731
-    city = jurisdiction_city(ctx.address)
+    city = typed_jurisdiction(settings) or jurisdiction_city(ctx.address)
     dl = ", ".join(p.strip() for p in re.split(r"[\n;]", str(getattr(ctx, "dl_no", "") or ""))
                    if p.strip())
     gstin = str(getattr(ctx, "gstin", "") or "").strip()

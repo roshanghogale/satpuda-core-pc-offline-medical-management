@@ -501,6 +501,7 @@ def _carry_forward_contexts(ctx, per_items: int):
         out.append(replace(
             ctx,
             items=page_items,
+            bill_items=items,
             returns=page_rets,
             item_sr_offset=i * per_items,
             is_continued=(i < last),

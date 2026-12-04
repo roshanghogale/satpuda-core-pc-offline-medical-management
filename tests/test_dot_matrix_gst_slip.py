@@ -100,12 +100,60 @@ class TheTemplate(unittest.TestCase):
         self.assertIn("Rupees Two Hundred Twenty Seven Only", text)
         self.assertIn("Subject to the SAMPLE NAGAR Jurisdiction", text)
 
-    def test_a_bill_of_supply_states_no_tax(self):
-        text = "\n".join(slip(bill(heading="bill_of_supply", gstin=""))[0])
+    def test_a_bill_of_supply_prints_like_the_shops_slip(self):
+        # Owner's pen marks, 4 Dec 2026: the shop's own BILL OF SUPPLY slip keeps the GST
+        # column, the item count, Taxable and CGST / SGST -- worked out from each line's GST %.
+        ctx = bill(heading="bill_of_supply", gstin="")
+        ctx.taxable_amount = ctx.gst_amount = ctx.cgst_amount = ctx.sgst_amount = 0.0
+        lines = slip(ctx)[0]
+        text = "\n".join(lines)
         self.assertIn("BILL OF SUPPLY", text)
-        for gone in ("Taxable", "Cgst", "Sgst", "TAX INVOICE", " GST "):
-            self.assertNotIn(gone, text)
+        self.assertNotIn("TAX INVOICE", text)
+        self.assertIn(" GST ", next(line for line in lines if "HSN CODE" in line))
+        self.assertIn("12.00", next(line for line in lines if "AMOXYCLAV" in line))
+        want = bill()
+        self.assertIn(f"No. of Items  3 / 13   Taxable : {want.taxable_amount:.2f}", text)
+        self.assertIn(f"Cgst Amt  {want.cgst_amount:.2f}", text)
+        self.assertIn(f"Sgst Amt  {want.sgst_amount:.2f}", text)
         self.assertIn("State MAHARASHTRA (27)", text)     # no GSTIN: the sample's state
+
+    def test_the_count_is_always_printed(self):
+        text = "\n".join(slip(bill(), dot_matrix_item_count=False)[0])
+        self.assertIn("No. of Items  3 / 13", text)
+
+    def test_a_long_bill_of_supply_taxes_the_whole_bill_on_its_last_slip(self):
+        whole = bill(20)
+        ctx = bill(20, heading="bill_of_supply")
+        ctx.taxable_amount = ctx.gst_amount = ctx.cgst_amount = ctx.sgst_amount = 0.0
+        pages = _carry_forward_contexts(ctx, 10)
+        self.assertIn(f"Taxable : {whole.taxable_amount:.2f}", "\n".join(slip(pages[-1])[0]))
+        self.assertNotIn("Cgst", "\n".join(slip(pages[0])[0]))
+
+
+class TheJurisdiction(unittest.TestCase):
+    def test_the_district_in_the_address(self):
+        # an address that ends on a landmark printed "the CLINIC Jurisdiction"
+        ctx = bill()
+        ctx.address = "akola road demo nagar near sample clinic"
+        self.assertIn("Subject to the AKOLA Jurisdiction", "\n".join(slip(ctx)[0]))
+
+    def test_the_last_district_named_wins(self):
+        self.assertEqual(mp.district_in("NEAR AKOLA NAKA, DEMO NAGAR, DIST. BULDHANA 443001"),
+                         "BULDHANA")
+        self.assertEqual(mp.district_in("DEMO NAGAR, NANDURA"), "")      # not NANDURBAR
+
+    def test_the_town_typed_in_settings_wins(self):
+        ctx = bill()
+        ctx.address = "akola road demo nagar"
+        text = "\n".join(slip(ctx, jurisdiction_city="Demo Town")[0])
+        self.assertIn("Subject to the DEMO TOWN Jurisdiction", text)
+
+    def test_the_other_slips_keep_their_town_unless_typed(self):
+        ctx = bill()
+        ctx.address = "akola road demo nagar near sample clinic"
+        self.assertIn("CLINIC", mp.footer(ctx, {"template": "bill_of_supply"})["eoe"])
+        self.assertIn("DEMO TOWN", mp.footer(ctx, {"template": "bill_of_supply",
+                                                   "jurisdiction_city": "Demo Town"})["eoe"])
 
     def test_every_line_is_within_the_slip_width(self):
         for n in (1, 3, 10):

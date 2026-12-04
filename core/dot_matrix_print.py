@@ -1370,6 +1370,22 @@ def _a6_style_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
     return lines
 
 
+def _gst_slip_tax(ctx) -> tuple[float, float, float]:
+    """Taxable, CGST and SGST for the GST slip. The bill's own when it carries tax; else
+    (a Bill of Supply, a shop with GST off) worked out from each line's GST % and the
+    bill discount, the same sum a GST bill prints (core/bill_gst.printed_bill_gst)."""
+    gst = float(getattr(ctx, "gst_amount", 0) or 0)
+    if gst > 0:
+        return (float(getattr(ctx, "taxable_amount", 0) or 0),
+                float(getattr(ctx, "cgst_amount", 0) or 0), float(getattr(ctx, "sgst_amount", 0) or 0))
+    from core.bill_gst import printed_bill_gst
+
+    lines = [(float(getattr(i, "amount", 0) or 0), float(getattr(i, "gst_percent", 0) or 0))
+             for i in (getattr(ctx, "bill_items", None) or getattr(ctx, "items", None) or [])]
+    g = printed_bill_gst(lines, float(getattr(ctx, "discount", 0) or 0), gst_enabled=True)
+    return float(g.taxable), float(g.cgst), float(g.sgst)
+
+
 def _gst_slip_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
     """The GST slip (core/micropro_bill.GST_TEMPLATE_ID, owner 4 Dec 2026): the shop and its
     phone on top, GSTIN / State / payment / heading, the patient beside the invoice number
@@ -1385,7 +1401,9 @@ def _gst_slip_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
     S = _ascii_safe
     on = lambda key: bool(settings.get(key, True))  # noqa: E731
     supply = bill_heading.is_bill_of_supply(ctx, settings)
-    show_tax = (not supply and settings.get("show_gst", True) and getattr(ctx, "gst_enabled", True))
+    # The shop's own slip (owner's pen marks, 4 Dec 2026) prints the GST column, the item
+    # count, Taxable and CGST / SGST even under BILL OF SUPPLY: this slip always does.
+    show_tax = True
 
     def pair(left: str, right: str, right_w: int = 0) -> str:
         left, right = S(left), S(right)
@@ -1484,8 +1502,6 @@ def _gst_slip_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
             ["desc", "Product", 0, "l"], ["pkg", "PKG.", 5, "l"], ["mfg", "MFG", 4, "l"],
             ["batch", "BATCH NO.", 9, "l"], ["exp", "EXP.", 5, "l"], ["qty", "QTY.", 4, "r"],
             ["amount", "VALUE", 8, "r"]]
-    if supply or not on("show_gst_column"):
-        cols = [c for c in cols if c[0] != "gst"]
     for drop in ("mfg", "pkg", "hsn"):          # a narrow slip keeps the medicine's name
         if w - sum(c[2] for c in cols) - (len(cols) - 1) >= 14:
             break
@@ -1553,20 +1569,21 @@ def _gst_slip_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
             if total_due_display(ctx) > 0:
                 money.append(("Total Due", total_due_display(ctx), False))
         count = ""
-        if _setting(settings, "dot_matrix_item_count", True) and items:
+        if items:
             nag = sum(float(getattr(i, "qty", 0) or 0) for i in items)
             if int(getattr(ctx, "page_count", 1) or 1) > 1:
                 # the last slip of a long bill holds only its own lines: the whole count
                 count = f"No. of Items  {offset + len(items)}"
             else:
                 count = f"No. of Items  {len(items)} / {int(nag) if float(nag).is_integer() else f'{nag:g}'}"
-        taxable = f"Taxable : {float(getattr(ctx, 'taxable_amount', 0) or 0):.2f}" if show_tax else ""
+        taxable_v, cgst_v, sgst_v = _gst_slip_tax(ctx)
+        taxable = f"Taxable : {taxable_v:.2f}" if show_tax else ""
         first = (count + "   " + taxable).strip() if count else taxable
         if first:
             left.append(first)
-        if show_tax and float(getattr(ctx, "gst_amount", 0) or 0) > 0:
-            left.append(f"Cgst Amt  {float(getattr(ctx, 'cgst_amount', 0) or 0):.2f}")
-            left.append(f"Sgst Amt  {float(getattr(ctx, 'sgst_amount', 0) or 0):.2f}")
+        if show_tax:
+            left.append(f"Cgst Amt  {cgst_v:.2f}")
+            left.append(f"Sgst Amt  {sgst_v:.2f}")
     lab_w = max(len(label) for label, _a, _b in money)
     money_lines: list[str] = []
     for i in range(max(len(left), len(money))):
@@ -1588,7 +1605,7 @@ def _gst_slip_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
         sign = "Q.P" if on("show_signature") else ""
         eoe = "E & O.E"
         tail.append((eoe.rjust(w // 2 + len(eoe) // 2) + (" " * 6 + sign if sign else "")).rstrip()[:w])
-        city = mp.jurisdiction_city(ctx.address)
+        city = mp.gst_slip_jurisdiction(ctx, settings)
         if city:
             tail.append(f"Subject to the {city} Jurisdiction"[:w])
         if foot.get("wish"):
