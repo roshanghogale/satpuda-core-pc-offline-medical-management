@@ -122,7 +122,25 @@ def _answer(url: str, port: int, running: bool) -> dict[str, Any]:
         "problem": _address_problem(url, ip),
         "store_kind": _store_kind() if running else "",
         "page_ready": page_ready() if running else False,
+        # False: Windows Firewall has no rule letting the phones in (core/lan/firewall.py);
+        # the screen offers the one-prompt fix. None: cannot be told (not Windows).
+        "firewall_open": _firewall_open() if running else None,
     }
+
+
+def _firewall_open() -> bool | None:
+    try:
+        from core.lan.firewall import mobile_rule_present
+
+        return mobile_rule_present()
+    except Exception:
+        return None
+
+
+def allow_mobile_firewall() -> dict[str, Any]:
+    from core.lan.firewall import ask_to_allow_mobile
+
+    return ask_to_allow_mobile()
 
 
 def mobile_server_status() -> dict[str, Any]:

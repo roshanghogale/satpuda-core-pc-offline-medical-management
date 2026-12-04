@@ -410,6 +410,38 @@ function PrintSlotEditor({
 }
 
 /** Continuous dot matrix paper, perforation to perforation (it is made in inches). */
+// Every dot matrix layout is one "Dot matrix slip style" (owner, 4 Dec 2026: "separate,
+// not in the Bill Template options; select it anywhere and it changes everywhere"). The
+// same setting (bill.dot_matrix_style) in Bill Template and Paper & Copies. The engine
+// sends the list (core/bill_config.DOT_MATRIX_STYLES); this is the same list for safety.
+const SLIP_TEMPLATE_IDS = ['bill_of_supply', 'dot_matrix_a6', 'dot_matrix_gst']
+const DOT_MATRIX_STYLE_FALLBACK = [
+  { value: 'compact', label: 'New slip (no blessing, no GST, more medicines)' },
+  { value: 'classic', label: 'Old slip (blessing, GST INVOICE, GST, wish line)' },
+  { value: 'bill_of_supply', label: 'Micropro slip (Bill of Supply, no GST)' },
+  { value: 'dot_matrix_a6', label: 'A6 slip (Total Items, CGST / SGST line)' },
+  { value: 'dot_matrix_gst', label: 'GST slip (HSN, GST %, Pack, MFG)' },
+]
+
+/** The slip this shop prints: a file from before 4 Dec kept the slip in Bill Template. */
+function dotMatrixStyleOf(bill: Record<string, unknown>): string {
+  const t = String(bill.template || '')
+  if (SLIP_TEMPLATE_IDS.includes(t)) return t
+  return String(bill.dot_matrix_style || 'compact')
+}
+
+/** Choosing a slip: the Micropro one is a Bill of Supply, so the heading follows it. */
+function withDotMatrixStyle<T extends Record<string, unknown>>(b: T, style: string): T {
+  const t = String(b.template || '')
+  const next: Record<string, unknown> = {
+    ...b,
+    dot_matrix_style: style,
+    template: SLIP_TEMPLATE_IDS.includes(t) ? 'classic' : t || 'classic',
+  }
+  if (style === 'bill_of_supply') next.bill_heading = 'bill_of_supply'
+  return next as T
+}
+
 const SLIP_PRESETS: { cm: number; label: string }[] = [
   { cm: 7.62, label: '3 inch (7.62 cm)' },
   { cm: 8.89, label: '3.5 inch (8.89 cm)' },
@@ -1103,16 +1135,15 @@ export function PharmacyPanel(props: Props) {
           <Field label="Bill template">
             <select
               className="settings-input"
-              value={String(bill.template || 'classic')}
+              value={
+                SLIP_TEMPLATE_IDS.includes(String(bill.template || ''))
+                  ? 'classic'
+                  : String(bill.template || 'classic')
+              }
               onChange={(e) => {
                 const template = e.target.value
-                // The Micropro style is a Bill of Supply: the heading follows it, so the
-                // shop's phone and web print a Bill of Supply too.
-                setBill((b) =>
-                  template === 'bill_of_supply'
-                    ? { ...b, template, bill_heading: 'bill_of_supply' }
-                    : { ...b, template },
-                )
+                // A file from before 4 Dec kept the slip here: it moves to the slip style.
+                setBill((b) => ({ ...b, dot_matrix_style: dotMatrixStyleOf(b), template }))
               }}
             >
               {opts.templates.map((o) => (
@@ -1123,14 +1154,9 @@ export function PharmacyPanel(props: Props) {
             </select>
           </Field>
           <Note>
-            GST Vertical Rotated (Classic) matches the standard pharmacy GST
-            receipt. Bill of Supply (Micropro style): the dot matrix slip prints like
-            the old Micropro program — no boxes, no GST, E &amp; O E and the drug
-            licence at the bottom; the normal printer keeps its bill, headed BILL OF
-            SUPPLY with no GST. Dot matrix A6: only the dot matrix slip changes — Total
-            Items, Total Amount, Discount, then Amount, CGST, SGST and Net Amount on one
-            line; its heading is the Bill heading below (a Bill of Supply prints no GST);
-            the normal printer keeps its own bill.
+            The bill on the normal printer: GST Invoice (GST Vertical Rotated, the standard
+            pharmacy GST receipt) or Tax Invoice. The dot matrix printer's slip is chosen
+            below in Dot matrix slip style (New, Old, Micropro, A6 or GST slip).
           </Note>
         </Frame>
         <Frame title="Bill heading">
@@ -1142,8 +1168,8 @@ export function PharmacyPanel(props: Props) {
                 const heading = e.target.value
                 // A Tax Invoice cannot be the Micropro Bill of Supply slip: back to GST Invoice.
                 setBill((b) =>
-                  heading !== 'bill_of_supply' && b.template === 'bill_of_supply'
-                    ? { ...b, bill_heading: heading, template: 'classic' }
+                  heading !== 'bill_of_supply' && dotMatrixStyleOf(b) === 'bill_of_supply'
+                    ? { ...withDotMatrixStyle(b, 'compact'), bill_heading: heading }
                     : { ...b, bill_heading: heading },
                 )
               }}
@@ -1196,20 +1222,26 @@ export function PharmacyPanel(props: Props) {
           <Field label="Dot matrix slip style">
             <select
               className="settings-input"
-              value={String(bill.dot_matrix_style || 'compact')}
-              onChange={(e) =>
-                setBill((b) => ({ ...b, dot_matrix_style: e.target.value }))
-              }
+              value={dotMatrixStyleOf(bill)}
+              onChange={(e) => {
+                const style = e.target.value
+                setBill((b) => withDotMatrixStyle(b, style))
+              }}
             >
-              <option value="compact">New slip (no blessing, no GST, more medicines)</option>
-              <option value="classic">Old slip (blessing, GST INVOICE, GST, wish line)</option>
+              {(opts.dot_matrix_styles?.length ? opts.dot_matrix_styles : DOT_MATRIX_STYLE_FALLBACK).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
             </select>
           </Field>
           <Note>
-            Dot matrix printer only: the Old slip has the top header like the PDF bill (shop
-            on the left; blessing, GST INVOICE and bill details on the right). Also in Paper
-            &amp; Copies → Advanced — dot matrix. Not used by the Bill of Supply (Micropro
-            style) and Dot matrix A6 templates.
+            Dot matrix printer only, one choice for every slip; the same setting as Paper
+            &amp; Copies → Advanced — dot matrix. New: the shop's slip with more room for
+            medicines. Old: the top header like the PDF bill (shop on the left; blessing,
+            GST INVOICE and bill details on the right). Micropro: like the old Micropro
+            program, a Bill of Supply with no GST. A6: Total Items, then Amount, CGST, SGST
+            and Net Amount on one line. GST slip: HSN, GST %, Pack and MFG on every line.
           </Note>
         </Frame>
         <Frame title="Print All copy labels">
@@ -1682,13 +1714,17 @@ export function PharmacyPanel(props: Props) {
                 <Field label="Dot matrix bill style">
                   <select
                     className="settings-input"
-                    value={String(bill.dot_matrix_style || 'compact')}
-                    onChange={(e) =>
-                      setBill((b) => ({ ...b, dot_matrix_style: e.target.value }))
-                    }
+                    value={dotMatrixStyleOf(bill)}
+                    onChange={(e) => {
+                      const style = e.target.value
+                      setBill((b) => withDotMatrixStyle(b, style))
+                    }}
                   >
-                    <option value="compact">New slip (no blessing, no GST, more medicines)</option>
-                    <option value="classic">Old slip (blessing, GST INVOICE, GST, wish line)</option>
+                    {(opts.dot_matrix_styles?.length ? opts.dot_matrix_styles : DOT_MATRIX_STYLE_FALLBACK).map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
                   </select>
                 </Field>
               </div>

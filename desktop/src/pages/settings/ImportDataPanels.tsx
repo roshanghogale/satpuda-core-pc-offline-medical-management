@@ -187,6 +187,8 @@ export function ImportPanel({
   const [mobileQrError, setMobileQrError] = useState('')
   const [mobileProblem, setMobileProblem] = useState('')
   const [mobileKind, setMobileKind] = useState('')
+  // false: Windows Firewall has no rule letting the phones in (core/lan/firewall.py).
+  const [mobileFirewall, setMobileFirewall] = useState<boolean | null>(null)
   const [mobileJson, setMobileJson] = useState('')
   const [fileStatus, setFileStatus] = useState('')
   const [fileJson, setFileJson] = useState('')
@@ -308,6 +310,7 @@ export function ImportPanel({
     setMobileQrError(String(res.qr_error || ''))
     setMobileProblem(String(res.problem || (res.ok === false ? res.error || '' : '')))
     setMobileKind(String(res.store_kind || ''))
+    setMobileFirewall(typeof res.firewall_open === 'boolean' ? res.firewall_open : null)
   }
 
   async function runImport(action: string, extra: Record<string, unknown> = {}) {
@@ -340,6 +343,20 @@ export function ImportPanel({
         showMobileAnswer(res)
         const url = String(res.url || '')
         if (url) setMsg(`WiFi URL: ${url}`)
+      } else if (action === 'allow_mobile_firewall') {
+        if (res.ok === false) setErr(String(res.error || 'Windows did not allow it.'))
+        else {
+          setMsg(
+            'Windows asked for permission. Press Yes on the Windows prompt, then scan the QR ' +
+              'again on the phone.',
+          )
+          // The rule appears once the prompt is answered: look again a little later.
+          window.setTimeout(() => {
+            void importAction({ action: 'mobile_status' })
+              .then((r) => showMobileAnswer(r))
+              .catch(() => undefined)
+          }, 8000)
+        }
       } else if (action === 'stop_mobile') {
         setMobileInfo('')
         setMobileQr('')
@@ -900,6 +917,24 @@ export function ImportPanel({
                   </div>
                 ) : null}
                 {mobileProblem ? <div className="mobile-problem">{mobileProblem}</div> : null}
+                {mobileFirewall === false ? (
+                  <div className="mobile-problem">
+                    Windows Firewall on this PC is not letting phones in, so the phone
+                    scans the QR but cannot send. Press the button and answer Yes on the
+                    Windows prompt (it opens only this receiver, only to this shop&apos;s
+                    network).
+                    <div className="iset-row">
+                      <button
+                        type="button"
+                        className="settings-action-btn"
+                        disabled={busy}
+                        onClick={() => runImport('allow_mobile_firewall')}
+                      >
+                        Allow phones through this PC&apos;s firewall
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
                 <Note>
                   Phone and PC must be on the same network: shop router, home
                   WiFi, or turn on the phone hotspot and connect this PC to it.

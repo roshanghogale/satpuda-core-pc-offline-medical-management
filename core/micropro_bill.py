@@ -65,11 +65,41 @@ TEMPLATE_LABEL = "Bill of Supply (Micropro style)"
 # (Settings > Bill heading), and the CGST / SGST line is there only on a Tax Invoice.
 A6_TEMPLATE_ID = "dot_matrix_a6"
 A6_TEMPLATE_LABEL = "Dot matrix A6 (Total Items, CGST / SGST line)"
-SLIP_TEMPLATES = (TEMPLATE_ID, A6_TEMPLATE_ID)
+# Owner, 4 Dec 2026: a fifth template, from a shop's GST slip ("can we add this style"):
+#
+#    SHOP NAME                                                        98xxxxxxxx
+#    SHOP ADDRESS, ROAD, TOWN
+#    GSTIN NO.: 27XXXXX  State MAHARASHTRA (27)            Cash      TAX INVOICE
+#    Pt. Name  : PATIENT NAME   Pt.Mobile: 98xx       Invoice No.  : SCB693
+#                PATIENT ADDRESS                      Invoice Date : 27/11/2026
+#    Pres.By   : DR NAME                              D.L.NO: 20-XX-000001, ...
+#    ----------------------------------------------------------------------------
+#    SN HSN CODE GST  Product            PKG.  MFG  BATCH NO. EXP.  QTY.   VALUE
+#    ----------------------------------------------------------------------------
+#    1  30049099 5.00 PARACETAMOL 500    10    CIPL PCT2401   12/27    2   30.00
+#    ----------------------------------------------------------------------------
+#    No. of Items  3 / 16   Taxable : 216.18             Item Value  :    227.42
+#    Cgst Amt  5.41                                      Net Amt R/O :    227.00
+#    Sgst Amt  5.41
+#    Amount in words: Rupees Two Hundred Twenty Seven Only
+#                                                       E & O.E          Q.P
+#    Subject to the TOWN Jurisdiction
+#
+# Only the dot matrix slip, at 15 characters an inch like the A6 one; the normal printer
+# keeps its own bill. The heading is the store's (a Bill of Supply prints no GST).
+GST_TEMPLATE_ID = "dot_matrix_gst"
+GST_TEMPLATE_LABEL = "Dot matrix GST slip (HSN, GST %, Pack, MFG)"
+SLIP_TEMPLATES = (TEMPLATE_ID, A6_TEMPLATE_ID, GST_TEMPLATE_ID)
 
 
 def _template(settings: Optional[dict]) -> str:
-    return str((settings or {}).get("template") or "").strip().lower()
+    """Which slip: the "Dot matrix slip style" (4 Dec 2026), else a Bill Template from
+    before that (core/bill_config.move_slip_template_to_style moves those on load)."""
+    s = settings or {}
+    style = str(s.get("dot_matrix_style") or "").strip().lower()
+    if style in SLIP_TEMPLATES:
+        return style
+    return str(s.get("template") or "").strip().lower()
 
 
 def is_micropro(settings: Optional[dict], ctx: Any = None) -> bool:
@@ -85,6 +115,16 @@ def is_micropro(settings: Optional[dict], ctx: Any = None) -> bool:
 def is_a6_style(settings: Optional[dict], ctx: Any = None) -> bool:
     """The owner's A6 layout (A6_TEMPLATE_ID), not the Micropro one."""
     return _template(settings) == A6_TEMPLATE_ID and is_micropro(settings, ctx)
+
+
+def is_gst_style(settings: Optional[dict], ctx: Any = None) -> bool:
+    """The GST slip (GST_TEMPLATE_ID): HSN, GST %, pack and maker on every line."""
+    return _template(settings) == GST_TEMPLATE_ID and is_micropro(settings, ctx)
+
+
+def is_wide_style(settings: Optional[dict], ctx: Any = None) -> bool:
+    """The slips printed at 15 characters an inch."""
+    return is_a6_style(settings, ctx) or is_gst_style(settings, ctx)
 
 
 def company_word(manufacturer: Any) -> str:
@@ -281,7 +321,7 @@ def header(ctx: Any, settings: dict) -> dict[str, Any]:
     party = not settings.get("hide_party_meta")
     show_doc = on("show_doctor") and on("show_doctor_name")
     # The Micropro style is always a Bill of Supply; the A6 one prints the store's heading.
-    supply = not is_a6_style(settings, ctx) or bill_heading.is_bill_of_supply(ctx, settings)
+    supply = not is_wide_style(settings, ctx) or bill_heading.is_bill_of_supply(ctx, settings)
     return {
         "title": bill_heading.BILL_OF_SUPPLY_TITLE if supply else "TAX INVOICE",
         "store": str(ctx.store_name or "").upper() if on("show_store_name") else "",
@@ -330,3 +370,40 @@ def footer(ctx: Any, settings: dict) -> dict[str, str]:
         "sign": "Pharmacist" if on("show_signature") else "",
         "declaration": bill_heading.supply_declaration(ctx, settings).strip(),
     }
+
+
+# ── the GST slip (GST_TEMPLATE_ID) ────────────────────────────────────────────
+
+def shop_state(ctx: Any) -> str:
+    """"MAHARASHTRA (27)": the state of the shop's GSTIN; a shop without one is taken to
+    be in Maharashtra, as the sample prints it."""
+    try:
+        from core.customer_gst import STATES, state_of
+
+        code = state_of(str(getattr(ctx, "gstin", "") or "").strip().upper()) or "27"
+        name = STATES.get(code, "") or ("Maharashtra" if code == "27" else "")
+    except Exception:
+        code, name = "27", "Maharashtra"
+    return f"{name.upper()} ({code})" if name else ""
+
+
+def pack_text(item: Any) -> str:
+    """The PKG. column: the medicine's pack as the shop keeps it ("10", "10TAB", "100ML")."""
+    return re.sub(r"\s+", "", str(getattr(item, "unit", "") or "").upper())[:6]
+
+
+def maker_text(manufacturer: Any) -> str:
+    """The MFG column: the first four letters of the company ("ALKE", "LYKA", "CIPL")."""
+    return company_short(manufacturer)[:4]
+
+
+def gst_text(item: Any) -> str:
+    rate = _num(getattr(item, "gst_percent", 0))
+    return f"{rate:.2f}" if rate else ""
+
+
+def words(amount: Any) -> str:
+    """"Rupees Two Hundred Twenty Seven Only"."""
+    from core.wholesale_sale import amount_in_words
+
+    return amount_in_words(round(_num(amount), 2))

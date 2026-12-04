@@ -8,6 +8,8 @@ export type SettingsBundle = {
     themes: Opt[]
     theme_packs?: Opt[]
     templates: Opt[]
+    /** Every dot matrix slip, one setting (bill.dot_matrix_style). */
+    dot_matrix_styles?: Opt[]
     paper_sizes: string[]
     bill_size_modes: Opt[] | string[]
     /** Retail bill size per Print Sales button: a6 (normal) / a5 (bigger). */

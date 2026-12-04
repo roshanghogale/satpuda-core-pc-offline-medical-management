@@ -615,9 +615,10 @@ def slip_units_from_cm(cm: float) -> int:
 def _a6_cpi(settings: dict) -> int:
     """Characters an inch on the A6 slip: 15 for the "Dot matrix A6" template, whose sample
     carries some 76 characters across the 12.9 cm print width; 12 for every other bill."""
-    from core.micropro_bill import is_a6_style
+    from core.micropro_bill import is_wide_style
 
-    return 15 if is_a6_style(settings) else 12
+    # The GST slip (4 Dec 2026) carries as much across as the A6 one.
+    return 15 if is_wide_style(settings) else 12
 
 
 def _a6_paper(settings: dict) -> dict:
@@ -1084,6 +1085,8 @@ def _micropro_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
 
     if mp.is_a6_style(settings, ctx):
         return _a6_style_lines(ctx, settings, slip=slip)
+    if mp.is_gst_style(settings, ctx):
+        return _gst_slip_lines(ctx, settings, slip=slip)
     w = _dm(settings).line_width
     head = mp.header(ctx, settings)
     foot = mp.footer(ctx, settings)
@@ -1361,6 +1364,252 @@ def _a6_style_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
                 + money + ["=" * w] + net_lines + after + ["=" * w] + tail)
 
     lines = assemble()
+    if slip and len(lines) < slip:
+        rows.extend([""] * (slip - len(lines)))
+        lines = assemble()
+    return lines
+
+
+def _gst_slip_lines(ctx, settings: dict, *, slip: int = 0) -> list[str]:
+    """The GST slip (core/micropro_bill.GST_TEMPLATE_ID, owner 4 Dec 2026): the shop and its
+    phone on top, GSTIN / State / payment / heading, the patient beside the invoice number
+    and date, the doctor beside the drug licence; every line with its HSN, GST %, pack and
+    maker; under the table the item count, taxable value and CGST / SGST beside Item Value
+    and Net Amt R/O, the amount in words, E & O.E / Q.P and the jurisdiction."""
+    from core import bill_heading
+    from core import micropro_bill as mp
+
+    w = _dm(settings).line_width
+    head = mp.header(ctx, settings)
+    foot = mp.footer(ctx, settings)
+    S = _ascii_safe
+    on = lambda key: bool(settings.get(key, True))  # noqa: E731
+    supply = bill_heading.is_bill_of_supply(ctx, settings)
+    show_tax = (not supply and settings.get("show_gst", True) and getattr(ctx, "gst_enabled", True))
+
+    def pair(left: str, right: str, right_w: int = 0) -> str:
+        left, right = S(left), S(right)
+        if not right:
+            return left[:w]
+        rw = max(right_w, len(right))
+        lw = max(1, w - rw - 1)
+        return left[:lw].ljust(lw) + " " + right[:rw]
+
+    def two(left: list[str], right: list[str], right_w: int) -> list[str]:
+        return [pair(left[i] if i < len(left) else "", right[i] if i < len(right) else "", right_w)
+                for i in range(max(len(left), len(right)))]
+
+    out: list[str] = []
+    if head["first_page"]:
+        phone = str(ctx.phone or "").strip() if on("show_store_phone") else ""
+        if head["store"] or phone:
+            line = pair(head["store"], phone)
+            out.append(_bold(line) if head["store"] else line)
+        for part in head["address"]:
+            out.extend(line for line in _wrap_text(S(part), w) if line)
+        email = str(getattr(ctx, "email", "") or "").strip()
+        if on("show_store_email") and email:
+            out.append(S(f"E-Mail : {email}")[:w])
+        right_texts = [f"Invoice No.  : {head['bill_no']}", f"Invoice Date : {head['date']}"]
+        dl_parts = []
+        if foot and foot.get("dl"):
+            dl_parts = [x.strip() for x in foot["dl"].replace("Drug Lic. No. ", "").split(",") if x.strip()]
+        if dl_parts:
+            right_texts.append(f"D.L.NO: {dl_parts[0]},")
+        rw = max(24, min(34, max(len(t) for t in right_texts)))
+        lw = max(12, w - rw - 1)
+        gstin = str(getattr(ctx, "gstin", "") or "").strip() if on("show_store_gstin") else ""
+        state = f"State {mp.shop_state(ctx)}" if mp.shop_state(ctx) else ""
+        pay = str(getattr(ctx, "pay_mode", "") or "").strip().title()
+        tail_r = (pay + "    " + head["title"]) if pay else head["title"]
+        left0 = f"GSTIN NO.: {gstin}"
+        if state and len(left0) + 3 + len(state) + 3 + len(tail_r) <= w:
+            # GSTIN, the state in the middle, payment and heading at the right edge
+            mid = max(len(left0) + 3, (w - len(state)) // 2 - 4)
+            line = left0.ljust(mid) + state
+            out.append(line + tail_r.rjust(w - len(line)))
+        else:
+            out.append(left0 + tail_r.rjust(max(1, w - len(left0))))
+            if state:
+                out.append(state[:w])
+        if head["page"]:
+            out.append(pair("", head["page"], rw))
+        # The patient on the left, the invoice on the right; the doctor beside the licence.
+        left: list[str] = []
+        if head["name"] or head["cust_no"]:
+            name = f"Pt. Name  : {head['name']}"
+            mob = f"Pt.Mobile: {head['cust_no']}" if head["cust_no"] else ""
+            if mob and len(name) + 2 + len(mob) <= lw:
+                left.append(name.ljust(lw - len(mob)) + mob)
+            else:
+                left.extend(p for p in [name, (" " * 12 + mob) if mob else ""] if p)
+        for part in _wrap_text(S(head["addr"]), lw - 12) if head["addr"] else []:
+            if part:
+                left.append(" " * 12 + part)
+        right = []
+        if head["bill_no"]:
+            right.append(f"Invoice No.  : {head['bill_no']}")
+        if head["date"]:
+            right.append(f"Invoice Date : {head['date'].replace('-', '/')}")
+        out.extend(two(left, right, rw))
+        doc = [f"Pres.By   : {head['doctor']}"] if head["doctor"] else []
+        lic: list[str] = []
+        # The licence numbers, as many to a line as fit; a number too long for the column
+        # runs on to the next line, as in the sample.
+        cur = "D.L.NO: "
+        for k, part in enumerate(dl_parts):
+            word = S(part) + ("," if k < len(dl_parts) - 1 else "")
+            if cur != "D.L.NO: " and cur and len(cur) + len(word) > rw:
+                lic.append(cur.rstrip())
+                cur = ""
+            cur += word
+            while len(cur) > rw:
+                lic.append(cur[:rw])
+                cur = cur[rw:]
+        if dl_parts and cur.strip():
+            lic.append(cur.rstrip())
+        fssai = foot.get("fssai", "") if foot else ""
+        if fssai:
+            lic += [p for p in _wrap_text(S(fssai), rw) if p]
+        if doc or lic:
+            out.append("")
+            out.extend(two(doc, lic, rw))
+    else:
+        out.append(pair(head["store"], f"Invoice No. : {head['bill_no']}" if head["bill_no"] else ""))
+        if head["page"]:
+            out.append(pair("", head["page"]))
+
+    # SN | HSN CODE | GST | Product | PKG. | MFG | BATCH NO. | EXP. | QTY. | VALUE
+    cols = [["sn", "SN", 2, "l"], ["hsn", "HSN CODE", 8, "l"], ["gst", "GST", 5, "r"],
+            ["desc", "Product", 0, "l"], ["pkg", "PKG.", 5, "l"], ["mfg", "MFG", 4, "l"],
+            ["batch", "BATCH NO.", 9, "l"], ["exp", "EXP.", 5, "l"], ["qty", "QTY.", 4, "r"],
+            ["amount", "VALUE", 8, "r"]]
+    if supply or not on("show_gst_column"):
+        cols = [c for c in cols if c[0] != "gst"]
+    for drop in ("mfg", "pkg", "hsn"):          # a narrow slip keeps the medicine's name
+        if w - sum(c[2] for c in cols) - (len(cols) - 1) >= 14:
+            break
+        cols = [c for c in cols if c[0] != drop]
+    di = next(i for i, c in enumerate(cols) if c[0] == "desc")
+    cols[di][2] = max(6, w - sum(c[2] for c in cols) - (len(cols) - 1))
+
+    def trow(cells: dict) -> str:
+        return " ".join(_cell(cells.get(key, ""), width, align) for key, _h, width, align in cols)[:w]
+
+    offset = int(getattr(ctx, "item_sr_offset", 0) or 0)
+    items = list(ctx.items or [])
+    line_cells: list[tuple[dict, list[str]]] = []
+    for n, cells in enumerate(mp.item_rows(ctx)):
+        if n < len(items):
+            it = items[n]
+            cells = {**cells, "sn": str(offset + n + 1), "hsn": str(getattr(it, "hsn", "") or "")[:8],
+                     "gst": mp.gst_text(it), "pkg": mp.pack_text(it),
+                     "mfg": mp.maker_text(getattr(it, "manufacturer", "")),
+                     "exp": cells["exp"].replace("-", "/"), "qty": mp.qty_number(it)}
+        else:
+            cells = {**cells, "exp": cells["exp"].replace("-", "/")}
+        line_cells.append((cells, [p for p in _wrap_text(S(cells["desc"]), cols[di][2]) if p] or [""]))
+
+    def medicine_rows(wrap: bool) -> list[str]:
+        out_rows: list[str] = []
+        for cells, desc in line_cells:
+            out_rows.append(trow({**cells, "desc": desc[0]}))
+            if wrap:
+                out_rows.extend(trow({"desc": more}) for more in desc[1:])
+        return out_rows
+
+    rows = medicine_rows(True)
+    if _resolve_paper(settings) != "A6":
+        n = len(items) + len(getattr(ctx, "returns", None) or [])
+        while len(rows) < _table_pad_rows(settings, n):
+            rows.append("")
+
+    # Under the table: the count and the tax on the left, the money on the right.
+    continued = bool(getattr(ctx, "is_continued", False))
+    dues = _setting(settings, "show_customer_due", False) or _setting(settings, "dot_matrix_due_lines", True)
+    money: list[tuple[str, float, bool]] = []
+    left: list[str] = []
+    if continued:
+        money.append(("Continued...", float(getattr(ctx, "page_subtotal", 0) or 0), False))
+    else:
+        sub = float(ctx.sub_total or 0)
+        money.append(("Item Value", sub, False))
+        disc = float(ctx.discount or 0)
+        if settings.get("show_discount", True) and disc > 0:
+            money.append(("Discount", disc, False))
+        money.append(("Net Amt R/O", float(ctx.grand_total or 0), True))
+        returned = round(float(getattr(ctx, "returns_total", 0) or 0), 2)
+        if returned > 0:
+            money += [("Return total", -returned, False),
+                      ("Net to pay", round(float(ctx.grand_total or 0) - returned, 2), True)]
+        if dues:
+            from core.bill_render_utils import bill_due_display, total_due_display
+
+            prev = float(getattr(ctx, "previous_due", 0) or 0)
+            if prev > 0:
+                money.append(("Prev Due", prev, False))
+            if bill_due_display(ctx) > 0:
+                money.append(("Bill Due", bill_due_display(ctx), False))
+            if total_due_display(ctx) > 0:
+                money.append(("Total Due", total_due_display(ctx), False))
+        count = ""
+        if _setting(settings, "dot_matrix_item_count", True) and items:
+            nag = sum(float(getattr(i, "qty", 0) or 0) for i in items)
+            if int(getattr(ctx, "page_count", 1) or 1) > 1:
+                # the last slip of a long bill holds only its own lines: the whole count
+                count = f"No. of Items  {offset + len(items)}"
+            else:
+                count = f"No. of Items  {len(items)} / {int(nag) if float(nag).is_integer() else f'{nag:g}'}"
+        taxable = f"Taxable : {float(getattr(ctx, 'taxable_amount', 0) or 0):.2f}" if show_tax else ""
+        first = (count + "   " + taxable).strip() if count else taxable
+        if first:
+            left.append(first)
+        if show_tax and float(getattr(ctx, "gst_amount", 0) or 0) > 0:
+            left.append(f"Cgst Amt  {float(getattr(ctx, 'cgst_amount', 0) or 0):.2f}")
+            left.append(f"Sgst Amt  {float(getattr(ctx, 'sgst_amount', 0) or 0):.2f}")
+    lab_w = max(len(label) for label, _a, _b in money)
+    money_lines: list[str] = []
+    for i in range(max(len(left), len(money))):
+        l = S(left[i]) if i < len(left) else ""
+        if i < len(money):
+            label, amount, strong = money[i]
+            right = f"{label:<{lab_w}} : {amount:>10.2f}"
+            line = (l[: max(0, w - len(right) - 1)].ljust(max(0, w - len(right))) + right)[-w:]
+            if strong and _setting(settings, "dot_matrix_bold_total", True):
+                line = _bold(line)
+        else:
+            line = l[:w]
+        money_lines.append(line)
+
+    tail: list[str] = []
+    if foot and not continued:
+        grand = float(ctx.grand_total or 0)
+        tail.extend(line for line in _wrap_text(S("Amount in words : " + mp.words(grand)), w) if line)
+        sign = "Q.P" if on("show_signature") else ""
+        eoe = "E & O.E"
+        tail.append((eoe.rjust(w // 2 + len(eoe) // 2) + (" " * 6 + sign if sign else "")).rstrip()[:w])
+        city = mp.jurisdiction_city(ctx.address)
+        if city:
+            tail.append(f"Subject to the {city} Jurisdiction"[:w])
+        if foot.get("wish"):
+            tail.append(_center(S(foot["wish"]), w).rstrip())
+        for line in _wrap_text(S(foot.get("declaration", "")), w):
+            if line:
+                tail.append(_bold(line))
+
+    def assemble() -> list[str]:
+        return (out + ["-" * w, trow({c[0]: c[1] for c in cols}), "-" * w] + rows
+                + ["-" * w] + money_lines + tail + ["-" * w])
+
+    lines = assemble()
+    if _resolve_paper(settings) == "A6":
+        # A long name takes a second line only while the bill still fits the slip at the
+        # closest line spacing; else every name keeps to its one line (4 Dec 2026).
+        paper = _a6_paper(settings)
+        most = _a6_lines_that_fit(paper, 18) if paper["slip"] else 0
+        if most and len(lines) > most:
+            rows = medicine_rows(False)
+            lines = assemble()
     if slip and len(lines) < slip:
         rows.extend([""] * (slip - len(lines)))
         lines = assemble()

@@ -289,7 +289,36 @@ AVAILABLE_TEMPLATES = {
     # Owner, 29 Oct 2026: the owner's A6 sample on the dot matrix slip; the normal printer
     # keeps the GST Invoice (core/micropro_bill.A6_TEMPLATE_ID).
     "dot_matrix_a6": "Dot matrix A6 (Total Items, CGST / SGST line)",
+    # Owner, 4 Dec 2026: a shop's GST slip with HSN, GST %, pack and maker on every line
+    # (core/micropro_bill.GST_TEMPLATE_ID); dot matrix only, like the A6 one.
+    "dot_matrix_gst": "Dot matrix GST slip (HSN, GST %, Pack, MFG)",
 }
+
+# Owner, 4 Dec 2026: "the old, new and this new style ... separate, not in the Bill Template
+# options; select it anywhere and it changes everywhere". Bill Template is now the normal
+# printer's bill only, and every dot matrix layout is one "Dot matrix slip style"
+# (dot_matrix_style), the same setting in Bill Template and Paper & Copies. The three slip
+# layouts keep their template ids as style values (core/micropro_bill.SLIP_TEMPLATES).
+BILL_TEMPLATE_CHOICES = {k: AVAILABLE_TEMPLATES[k] for k in ("classic", "legacy")}
+SLIP_TEMPLATE_IDS = ("bill_of_supply", "dot_matrix_a6", "dot_matrix_gst")
+DOT_MATRIX_STYLES = {
+    "compact": "New slip (no blessing, no GST, more medicines)",
+    "classic": "Old slip (blessing, GST INVOICE, GST, wish line)",
+    "bill_of_supply": "Micropro slip (Bill of Supply, no GST)",
+    "dot_matrix_a6": "A6 slip (Total Items, CGST / SGST line)",
+    "dot_matrix_gst": "GST slip (HSN, GST %, Pack, MFG)",
+}
+
+
+def move_slip_template_to_style(settings: Dict[str, Any]) -> Dict[str, Any]:
+    """A file saved when the slips were Bill Templates: the slip becomes the dot matrix
+    style and the Bill Template goes back to GST Invoice (what those slips printed on the
+    normal printer). Changes the dict in place and returns it."""
+    template = str(settings.get("template") or "").strip().lower()
+    if template in SLIP_TEMPLATE_IDS:
+        settings["dot_matrix_style"] = template
+        settings["template"] = "classic"
+    return settings
 
 
 @dataclass
@@ -307,6 +336,8 @@ class BillItem:
     # style prints its Qty as "14xTAB", "1x30 GM" (core/micropro_bill.py).
     type: str = ""
     unit: str = ""
+    # The medicine's HSN code: only the dot matrix GST slip prints it (4 Dec 2026).
+    hsn: str = ""
 
 
 @dataclass
@@ -412,6 +443,7 @@ def load_bill_print_settings() -> Dict[str, Any]:
                 stored = json.load(fh)
             if isinstance(stored, dict):
                 settings.update(stored)
+                move_slip_template_to_style(settings)
                 # A file from before the Left offset existed: its old horizontal position
                 # becomes the offset once, instead of the 0.8 cm default hiding it.
                 if "dot_matrix_left_offset_cm" not in stored:
@@ -498,6 +530,7 @@ def save_bill_print_settings(settings: Dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     merged = dict(DEFAULT_BILL_PRINT_SETTINGS)
     merged.update(settings or {})
+    move_slip_template_to_style(merged)
     # Whatever is saved from here on was chosen with the wish already off by default:
     # never let the one-time switch-off in load_bill_print_settings undo it.
     merged["recovery_wish_off_migrated"] = True

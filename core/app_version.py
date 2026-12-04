@@ -9,9 +9,9 @@ APP_VERSION = "1.0.13"
 # The build: a new number for EVERY build, also one that replaces the files of the same tag
 # (YYYYMMDDNN). The server refuses writes from a build older than its min_build_pc flag
 # (server appBuildGate, owner 19 Nov 2026), and the device list shows which PC is old.
-APP_BUILD = 2026120401
+APP_BUILD = 2026120402
 
 
 def version_label() -> str:
-    """"1.0.13 (build 2026120401)"."""
+    """"1.0.13 (build 2026120402)"."""
     return f"{APP_VERSION} (build {APP_BUILD})"

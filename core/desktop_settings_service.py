@@ -379,8 +379,9 @@ def _save_font_size(size: int) -> None:
 def get_options() -> dict[str, Any]:
     from core.app_prefs import AVAILABLE_THEMES
     from core.bill_config import (
-        AVAILABLE_TEMPLATES,
+        BILL_TEMPLATE_CHOICES,
         BILL_PRINT_FIELD_OPTIONS,
+        DOT_MATRIX_STYLES,
         BILL_SIZE_DOT_MATRIX,
         BILL_SIZE_NORMAL,
         DEFAULT_BILL_PRINT_SETTINGS,
@@ -435,7 +436,8 @@ def get_options() -> dict[str, Any]:
                 "label": "Modern — ChatGPT deep surfaces & accents",
             },
         ],
-        "templates": [{"value": k, "label": v} for k, v in AVAILABLE_TEMPLATES.items()],
+        "templates": [{"value": k, "label": v} for k, v in BILL_TEMPLATE_CHOICES.items()],
+        "dot_matrix_styles": [{"value": k, "label": v} for k, v in DOT_MATRIX_STYLES.items()],
         "paper_sizes": ["A5", "A6", "A4"],
         "bill_size_modes": [
             {"value": BILL_SIZE_NORMAL, "label": bill_size_mode_label(BILL_SIZE_NORMAL)},
@@ -6999,6 +7001,11 @@ def import_action(
         from core.desktop_mobile_import_service import open_mobile_server
 
         return open_mobile_server()
+    if action == "allow_mobile_firewall":
+        # One Windows prompt: the shop's phones may reach the receiver (core/lan/firewall.py).
+        from core.desktop_mobile_import_service import allow_mobile_firewall
+
+        return allow_mobile_firewall()
     if action == "stop_mobile":
         from core.desktop_mobile_import_service import stop_mobile_server
 
