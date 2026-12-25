@@ -78,6 +78,23 @@ def save_show_zero_stock_in_sales(enabled: bool) -> None:
         f.write("1" if enabled else "0")
 
 
+def load_hide_expiry_month_in_sales() -> bool:
+    """Sales leaves out a batch from the 1st of its expiry month (off: sold to the month end)."""
+    path = _store_file("sales_hide_expiry_month.txt")
+    try:
+        if os.path.exists(path):
+            return open(path, encoding="utf-8").read().strip().lower() in ("1", "true", "yes", "on")
+    except Exception:
+        pass
+    return False
+
+
+def save_hide_expiry_month_in_sales(enabled: bool) -> None:
+    os.makedirs(_config_dir(), exist_ok=True)
+    with open(_store_file("sales_hide_expiry_month.txt"), "w", encoding="utf-8") as f:
+        f.write("1" if enabled else "0")
+
+
 def batch_order_sql_clause(alias: str = "m") -> str:
     if load_batch_sort_order() == BATCH_NEWEST_FIRST:
         return (

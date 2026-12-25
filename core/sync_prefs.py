@@ -57,6 +57,8 @@ def set_sync_mode(mode: str) -> None:
     os.makedirs(os.path.dirname(_path()), exist_ok=True)
     with open(_path(), 'w', encoding='utf-8') as fh:
         fh.write(mode)
+    if mode == MODE_OFFLINE_FIRST:
+        clear_offline_first_on_open()
     if previous == MODE_OFFLINE and mode == MODE_ONLINE:
         # Server-only Online: no bootstrap download / watermark seed.
         try:
@@ -76,6 +78,41 @@ def set_sync_mode(mode: str) -> None:
                 on_switch_to_offline_download()
             except Exception as exc:
                 print(f'[sync_prefs] Offline switch prep: {exc}')
+
+
+# Owner, 13 Dec 2026: a NEW install opens in offline-first. A PC set up here as a new Online
+# shop (the installer's sign-up, or "I already have a shop" on a fresh PC) gets this marker;
+# while it is there and the PC is Online, the app runs the Online -> offline-first switch-over
+# on opening (desktop_api._offline_first_auto). Reaching offline-first removes it. Shops that
+# were already running never get it, so they stay on the mode they chose.
+_FIRST_OPEN_FILE = 'offline_first_on_open.txt'
+
+
+def _first_open_path() -> str:
+    return os.path.join(_appdata_dir(), _FIRST_OPEN_FILE)
+
+
+def mark_offline_first_on_open() -> None:
+    try:
+        os.makedirs(os.path.dirname(_first_open_path()), exist_ok=True)
+        with open(_first_open_path(), 'w', encoding='utf-8') as fh:
+            fh.write('new install: switch to offline-first when the app opens\n')
+    except OSError:
+        pass
+
+
+def offline_first_on_open_pending() -> bool:
+    try:
+        return os.path.isfile(_first_open_path())
+    except OSError:
+        return False
+
+
+def clear_offline_first_on_open() -> None:
+    try:
+        os.remove(_first_open_path())
+    except OSError:
+        pass
 
 
 def is_offline_mode() -> bool:

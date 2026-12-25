@@ -2124,6 +2124,11 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     # other way, changing its total (offline-first audit, 23 Oct 2026).
                     'gst_calc_method': data.get('gst_calc_method') or None,
                 }
+                from core.due_fifo import purchase_entry_split
+
+                cash_entry, online_entry = purchase_entry_split(
+                    data.get('cash_paid_at_entry'), data.get('online_paid_at_entry'),
+                    data.get('amount_paid_at_entry'), data.get('amount_paid'))
                 insert_cols = [c for c in base_cols]
                 insert_vals = [
                     purchase_id,
@@ -2139,10 +2144,8 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     float(data.get('final_amount') or 0),
                     float(data.get('amount_paid') or 0),
                     float(data.get('amount_paid_at_entry') or 0),
-                    float(data.get('cash_paid_at_entry')
-                          or data.get('amount_paid_at_entry')
-                          or data.get('amount_paid') or 0),
-                    float(data.get('online_paid_at_entry') or 0),
+                    cash_entry,
+                    online_entry,
                 ]
                 for col, val in extra_map.items():
                     if col in purch_cols:

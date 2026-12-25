@@ -2069,6 +2069,8 @@ export function PurchasePage({
     asNew?: boolean
     /** ...or said: yes, change the saved purchase into this bill. */
     replaceEdited?: boolean
+    /** The shop confirmed a Purchase Date in another financial year. */
+    otherFy?: boolean
   }): Promise<boolean> => {
     // F5 reaches this from the window listener even while the form is still
     // the blank tab waiting for the bill being edited.
@@ -2099,7 +2101,26 @@ export function PurchasePage({
         ...payload,
         ...(opts?.allowDuplicate ? { allow_duplicate: true } : {}),
         ...(opts?.replaceEdited ? { confirm_replace_purchase: true } : {}),
+        ...(opts?.otherFy ? { confirm_other_fy: true } : {}),
       })
+      // A Purchase Date in another financial year: usually a mistyped year (Pallavi, Nov
+      // 2026: 2025 and 2028), which numbers the purchase in that year's series. Nothing
+      // was written; the shop corrects the date or says it is right.
+      if (res.need_confirm && res.code === 'date_other_fy') {
+        showAlert({
+          title: 'Check the Purchase Date',
+          message: res.message || 'The Purchase Date is in another financial year.',
+          kind: 'confirm',
+          confirmLabel: 'Date badal',
+          altLabel: 'Date barobar ahe, save kar',
+          cancelLabel: 'Radd',
+          onConfirm: () => focusNavOrder(6),
+          onAlt: () => {
+            void savePurchase({ ...opts, otherFy: true })
+          },
+        })
+        return false
+      }
       // The tab still held a saved purchase for edit, but the supplier or bill
       // number on screen is another bill's (a shop 6 Oct 2026: SUPPLIER V bill 2199
       // imported into the tab editing SUPPLIER T purchase 106 replaced 106). Nothing
@@ -2157,7 +2178,9 @@ export function PurchasePage({
             ? 'Supplier Required'
             : res.code === 'no_items'
               ? 'No Items'
-              : 'Save Purchase'
+              : res.code === 'date_future' || res.code === 'date_invalid'
+                ? 'Check the Purchase Date'
+                : 'Save Purchase'
         showAlert({
           title,
           message: res.error || 'Save failed.',
@@ -2167,7 +2190,9 @@ export function PurchasePage({
               ? () => focusNavOrder(1)
               : res.code === 'no_items'
                 ? () => focusNavOrder(9)
-                : undefined,
+                : res.code === 'date_future' || res.code === 'date_invalid'
+                  ? () => focusNavOrder(6)
+                  : undefined,
         })
         return false
       }

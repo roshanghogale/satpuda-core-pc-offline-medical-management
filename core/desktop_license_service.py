@@ -563,6 +563,11 @@ def pair_with_store_key(body: dict[str, Any]) -> dict[str, Any]:
 
     store_key = get_active_store_key() or "Store_Default"
     _save_local(key, store_key)
+    if not existing_shop:
+        # A fresh PC joining a shop opens in offline-first (owner, 13 Dec 2026): sync_prefs.
+        from core.sync_prefs import mark_offline_first_on_open
+
+        mark_offline_first_on_open()
     try:
         api.save_session(store_key, {
             "token": token,

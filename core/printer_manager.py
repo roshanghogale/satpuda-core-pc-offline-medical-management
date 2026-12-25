@@ -591,7 +591,7 @@ class PrinterManager:
             pages = [text]
         all_lines = [ln for pg in pages for ln in pg.splitlines()]
         num_lines = max(1, max(len(pg.splitlines()) for pg in pages))
-        max_cols = max(1, min(120, max((len(line.replace("---BOLD---", "").replace("---NOBOLD---", "")) for line in all_lines), default=110)))
+        max_cols = max(1, min(140, max((len(line.replace("---BOLD---", "").replace("---NOBOLD---", "")) for line in all_lines), default=110)))
         paper = (paper_size or "A6").upper()
         slip_mm = 0.0
         if placement is not None:
@@ -1242,11 +1242,9 @@ class PrinterManager:
                 except Exception:
                     pass
         settings_arg = cls.sumatra_print_settings(cfg, print_settings)
-        if not page_orientation_setting(print_settings) and 'paper=' not in settings_arg.lower():
-            # A bill: its own paper (A5 / A6), not the printer's default A4 (4 Dec 2026).
-            page_paper = pdf_page_paper(pdf_path)
-            if page_paper:
-                settings_arg = merge_print_settings(settings_arg, f'paper={page_paper}')
+        # No paper= of our own here: Sumatra printers keep the paper they are set
+        # to, as in v1.0.12. Asking a Canon G3010 for A5 (4 Dec) held every bill
+        # in the printer (Vaibhav, 9-10 Dec 2026). Only GDI printers get A5/A6.
         try:
             from core.print_log import print_log
             print_log(

@@ -1242,6 +1242,11 @@ def search_medicine_names(
             except (TypeError, ValueError):
                 return 0.0
 
+    # arrival_check is off only for an old bill being edited, which keeps the month end.
+    from core.batch_visibility import sale_expiry_check
+
+    not_for_sale = sale_expiry_check(editing=not arrival_check)
+
     with _lock:
         groups = [
             (k, list(v))
@@ -1259,10 +1264,8 @@ def search_medicine_names(
                 continue
             if as_of_date is not None:
                 try:
-                    from core.batch_visibility import is_expired_as_of
-
                     exp = str(m.get("expiry_date") or "")
-                    if exp and is_expired_as_of(exp, as_of_date):
+                    if exp and not_for_sale(exp, as_of_date):
                         continue
                 except Exception:
                     pass

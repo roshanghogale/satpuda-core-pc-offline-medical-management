@@ -39,6 +39,76 @@ def _parse_date(raw: Any) -> str:
     return date.today().isoformat()
 
 
+def _purchase_date_refusal(conn, body: dict[str, Any], purchase_date: str) -> dict[str, Any] | None:
+    """Refuse a purchase date with a mistyped year, before anything is written.
+
+    The year picks the purchase's number series (n/FY2026-27). Pallavi (store 145) typed
+    2025 and 2028 into the date box (Nov 2026): the purchase was numbered 1/FY2025-26, then
+    the corrected date moved it to this year's END, after a block of reserved numbers, and
+    purchases 352-384 were never used -- a gap in the book the CA reads serial-wise.
+    A date after today is refused; a date in another financial year is asked once
+    (``confirm_other_fy``). An edit is asked only when the date moved to another year.
+    """
+    from core.fy_serial import fy_label, fy_start_year_for_date
+
+    raw = str(body.get("purchase_date") or "").strip()
+    if raw:
+        readable = False
+        for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+            try:
+                datetime.strptime(raw[:10], fmt)
+                readable = True
+                break
+            except ValueError:
+                continue
+        if not readable:
+            # _parse_date would quietly save it as today.
+            return {
+                "ok": False,
+                "code": "date_invalid",
+                "error": f'Purchase Date "{raw}" is not a date. Type it as YYYY-MM-DD, '
+                         "for example 2026-12-10. Nothing was saved.",
+            }
+    try:
+        when = datetime.strptime(purchase_date, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    shown = when.strftime("%d-%m-%Y")
+    if when > date.today():
+        return {
+            "ok": False,
+            "code": "date_future",
+            "error": f"Purchase Date {shown} is after today. Check the year. Nothing was saved.",
+        }
+    if body.get("confirm_other_fy"):
+        return None
+    fy = fy_start_year_for_date(when)
+    this_fy = fy_start_year_for_date(date.today())
+    if fy == this_fy:
+        return None
+    editing_id = _safe_int(body.get("editing_purchase_id"))
+    if editing_id > 0:
+        try:
+            row = conn.execute(
+                "SELECT purchase_date FROM purchases WHERE id=?", (editing_id,)
+            ).fetchone()
+            if row and row[0] and fy_start_year_for_date(str(row[0])[:10]) == fy:
+                return None  # an old year's purchase, its date still in that year
+        except Exception:
+            pass
+    return {
+        "ok": False,
+        "need_confirm": True,
+        "code": "date_other_fy",
+        "message": (
+            f"Purchase Date {shown} is in financial year {fy_label(fy)}, "
+            f"not this year ({fy_label(this_fy)}).\n\n"
+            f"The purchase will be numbered in {fy_label(fy)}'s series. "
+            "If the year is a typing mistake, correct the date.\n\nNothing was saved yet."
+        ),
+    }
+
+
 def _normalize_items(raw_items: list) -> list[dict[str, Any]]:
     from core.layout_config import is_strip_count_type, parse_tablets_per_stripe
 
@@ -453,6 +523,10 @@ def save_purchase_bill(conn, body: dict[str, Any]) -> dict[str, Any]:
     bill_number = str(body.get("bill_number") or "").strip()
     purchase_date = _parse_date(body.get("purchase_date"))
     method = str(body.get("gst_calc_method") or "discount_before_gst").strip()
+
+    refused = _purchase_date_refusal(conn, body, purchase_date)
+    if refused:
+        return refused
 
     # One supplier bill, one purchase. Store 127 held the same bill as purchases 35 and 36, one
     # second apart: the save only warned, and by the time it did the row was written and the

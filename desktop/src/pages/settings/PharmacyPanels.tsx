@@ -1393,6 +1393,50 @@ export function PharmacyPanel(props: Props) {
             under Bill Fields → Invoice header.
           </Note>
         </Frame>
+        {/* Owner, 20 Dec 2026: the shop writes its own declaration; every wholesale
+            style prints it (classic, memo, distributor; PDF and dot matrix). */}
+        {isWholesale ? (
+          <Frame title="Wholesale bill declaration">
+            <Field label="Declaration (printed on every wholesale bill)">
+              <textarea
+                className="settings-input"
+                rows={4}
+                maxLength={400}
+                style={{ resize: 'vertical', width: '100%' }}
+                placeholder={String(bill.invoice_declaration_default ?? '')}
+                value={String(bill.invoice_declaration ?? '')}
+                onChange={(e) =>
+                  setBill((b) => ({ ...b, invoice_declaration: e.target.value }))
+                }
+              />
+            </Field>
+            <div className="ph-btn-row">
+              <button
+                type="button"
+                className="settings-action-btn"
+                onClick={() =>
+                  setBill((b) => ({
+                    ...b,
+                    invoice_declaration: String(b.invoice_declaration_default ?? ''),
+                  }))
+                }
+              >
+                Start from the default text
+              </button>
+              <button
+                type="button"
+                className="settings-action-btn"
+                onClick={() => setBill((b) => ({ ...b, invoice_declaration: '' }))}
+              >
+                Use the default
+              </button>
+            </div>
+            <Help>
+              Empty = the default text shown in grey. Write {'{city}'} where the shop&apos;s
+              town should come. Up to 400 letters; a long text is cut to fit the bill.
+            </Help>
+          </Frame>
+        ) : null}
         <SaveBar
           label="Save Bill Print Style"
           saving={saving}

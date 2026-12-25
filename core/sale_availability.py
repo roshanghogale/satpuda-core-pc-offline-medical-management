@@ -348,8 +348,9 @@ def lines_unavailable_on(
     Date can be changed afterwards. ``wait=False`` never waits on the store (see
     batches_missing_on_online); pair it with answer_ready.
     """
-    from core.batch_visibility import is_expired_as_of
+    from core.batch_visibility import is_expired_as_of, sale_expiry_check
 
+    not_for_sale = sale_expiry_check()
     day = _as_date(bill_date)
     problems: list[str] = []
     seen: set[int] = set()
@@ -370,6 +371,12 @@ def lines_unavailable_on(
         try:
             if expiry and is_expired_as_of(expiry, day):
                 problems.append(f"{label} expired on {expiry}, before the bill date {day.isoformat()}.")
+                continue
+            if expiry and not_for_sale(expiry, day):
+                problems.append(
+                    f"{label} is in its expiry month ({expiry}). The setting "
+                    '"Hide medicines in their expiry month" stops its sale.'
+                )
                 continue
         except Exception:
             pass

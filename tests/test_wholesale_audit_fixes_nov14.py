@@ -93,7 +93,7 @@ class TheWholesaleFixes(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..", "core", "bill_output.py"),
                    encoding="utf-8").read()
         self.assertNotIn("PrinterManager.get_printer_for_slot(slot), copies=1,", src)
-        self.assertIn("copies=get_print_slot_page_copies(base_settings, slot)", src)
+        self.assertIn("ws_copies = get_print_slot_page_copies(base_settings, slot)", src)
 
 
 if __name__ == "__main__":

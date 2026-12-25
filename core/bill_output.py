@@ -1124,25 +1124,38 @@ def _print_bill_dot_matrix_with_slot(
     ws_settings = get_print_slot_settings(load_bill_print_settings(), slot)
     if settings_override:
         ws_settings.update(settings_override)
-    ws = wholesale_invoice_files(conn, sale_id, ws_settings, db_path=db_path)
-    if ws is not None:
-        # A wholesale tax invoice is a page, not a slip: it goes to the slot's printer as
-        # its PDF.
-        html_path, pdf_path = ws
-        if not pdf_path:
-            raise RuntimeError(
-                'Tax invoice HTML was saved, but its PDF could not be created for printing.'
-            )
-        # The slot's page copies, as the laser path prints it: a dot-matrix PC printed
-        # one copy whatever the slot said (Nov 2026).
+    inv = _wholesale_invoice_ctx(conn, sale_id, db_path)
+    if inv is not None:
+        # A wholesale tax invoice prints as text in its own format, classic or memo, half a
+        # fan-fold sheet a page (core/wholesale_dot_matrix.py; owner, 20 Dec 2026). The PDF
+        # it used to send was a picture: slow and blurred on a 9-pin printer.
+        from core.wholesale_dot_matrix import print_invoice
+
+        # The slot's page copies, as the laser path prints it (Nov 2026).
         base_settings = load_bill_print_settings()
         if settings_override:
             base_settings.update(settings_override)
-        PrinterManager.print_pdf_silently(
-            pdf_path, PrinterManager.get_printer_for_slot(slot),
-            copies=get_print_slot_page_copies(base_settings, slot),
-        )
-        return html_path, pdf_path
+        ws_copies = get_print_slot_page_copies(base_settings, slot)
+        ws_printer = PrinterManager.resolve_dot_matrix_printer(
+            PrinterManager.get_printer_for_slot(slot))
+        label = str(ws_settings.get("copy_footer_label") or "").strip()
+        _log_print(f'wholesale dot_matrix bill={inv.get("bill_no")} printer="{ws_printer}" '
+                   f'copies={ws_copies}')
+        try:
+            print_invoice(inv, ws_printer, copies=ws_copies, copy_label=label,
+                          settings=ws_settings)
+        except (DotMatrixPrintError, PrinterError) as exc:
+            live = PrinterManager.find_escp_lx310_printer()
+            if not live or live.lower() == (ws_printer or "").lower():
+                raise RuntimeError(str(exc)) from exc
+            _log_print(f'wholesale dot_matrix retry on "{live}"', level='WARN')
+            try:
+                print_invoice(inv, live, copies=ws_copies, copy_label=label,
+                              settings=ws_settings)
+            except (DotMatrixPrintError, PrinterError) as retry_exc:
+                raise RuntimeError(str(retry_exc)) from retry_exc
+        _log_print(f'wholesale dot_matrix print OK bill={inv.get("bill_no")}')
+        return "", None
 
     base = load_bill_print_settings()
     bill_no, ctx, settings = _load_sale_data_for_pdf(

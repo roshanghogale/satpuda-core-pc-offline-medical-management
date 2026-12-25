@@ -13,6 +13,7 @@ def alert_action(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, An
     handlers = {
         "row_action": _row_action,
         "dismiss_row": _dismiss_row,
+        "delete_expired_row": _delete_expired_row,
         "dismiss_all_expired": _dismiss_all_expired,
         "dismiss_all_out_of_stock": _dismiss_all_out_of_stock,
         "bulk_reorder": _bulk_reorder,
@@ -376,6 +377,108 @@ def _dismiss_row(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, An
     after_medicines_hidden(conn, sync_ids)
     conn.commit()
     return {"ok": True, "alerts": get_alerts(conn), "message": "Removed from list."}
+
+
+def _expired_batch_ids(conn: sqlite3.Connection, row: tuple, online: bool) -> list[int]:
+    """Ids of the expired batches that read exactly like this alert row: name, batch, expiry
+    and quantity, formatted the way the list formats them. Nothing matches once the batch has
+    been sold from, edited or removed elsewhere since the list was drawn."""
+    from core.alert_monitoring_service import _fmt_expiry_display, _num
+    from core.alert_thresholds import alert_expiry_date
+
+    if online:
+        from core import online_catalog as oc
+
+        shelf = [
+            (m.get("id") or m.get("local_id"), m.get("name"), m.get("batch_no"),
+             m.get("expiry_date"), m.get("stock_qty"))
+            for m in (oc.medicines(force=True) or [])
+            if isinstance(m, dict) and not m.get("is_hidden") and not m.get("deleted")
+        ]
+    else:
+        shelf = conn.execute(
+            "SELECT id, name, batch_no, expiry_date, stock_qty FROM medicines "
+            "WHERE COALESCE(is_hidden, 0) = 0 AND COALESCE(stock_qty, 0) > 0"
+        ).fetchall()
+
+    def text(v: Any) -> str:
+        return str(v or "").strip()
+
+    want = (text(row[0]), text(row[1]), text(row[2]), float(row[3] or 0))
+    today = date.today()
+    out: list[int] = []
+    for mid, name, batch, expiry, qty in shelf:
+        if not mid or float(qty or 0) <= 0:
+            continue
+        last_day = alert_expiry_date(expiry)
+        if not last_day or last_day >= today:
+            continue
+        seen = (text(name), text(batch), text(_fmt_expiry_display(str(expiry or ""))),
+                float(_num(qty)))
+        if seen == want:
+            out.append(int(mid))
+    return sorted(out)
+
+
+def _delete_expired_row(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    """Delete on ONE row of the Expired list (owner, 15 Dec 2026).
+
+    "Remove from List" only hides, so the batch kept its stock and brought it back when it
+    was shown again. This writes the batch off -- stock to 0, a write-off record in Returns,
+    both synced like any other write-off -- and then hides it. Old bills are not touched.
+    """
+    from core.online_guard import ensure_can_mutate
+    from core.stock_disposal_service import fetch_medicine_batch, submit_writeoff
+
+    if str(data.get("section") or "").strip() != "expired":
+        return {"ok": False, "error": "Only an expired medicine can be deleted here."}
+    values = data.get("values")
+    if not isinstance(values, (list, tuple)) or len(values) < 4 or not str(values[0] or "").strip():
+        return {"ok": False, "error": "Select a row first."}
+    row = tuple(values)
+    online = _online()
+    changed = {
+        "ok": False,
+        "error": "This batch has changed since the list was opened. Press Refresh (F5) and try again.",
+    }
+    try:
+        ensure_can_mutate()
+        ids = _expired_batch_ids(conn, row, online)
+        if not ids:
+            return changed
+        # Two rows alike in every column are two batches on the shelf: one Delete, one batch.
+        mid = ids[0]
+        if online:
+            from core.server_crud import get_doc
+
+            batch = get_doc("medicines", mid) or {}
+        else:
+            batch = fetch_medicine_batch(conn, mid) or {}
+        qty = float(batch.get("stock_qty") or 0)
+        if qty <= 0 or abs(qty - float(row[3] or 0)) > 0.01:
+            return changed
+        number = submit_writeoff(
+            conn, mid, qty, "Expired", batch_no=str(batch.get("batch_no") or ""),
+            notes="Deleted from the Expired list",
+        )
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"Could not delete: {exc}"}
+    if online:
+        # The offline write-off hides the batch itself. Its stock is already 0 here, so a
+        # failed hide leaves nothing to sell and the row is off the Expired list either way.
+        _hide_online_ids([mid])
+    name = str(row[0] or "").strip()
+    batch_no = str(row[1] or "").strip() or "no batch"
+    return {
+        "ok": True,
+        "alerts": get_alerts(conn),
+        "disposal_no": number,
+        "message": f"Deleted {name} ({batch_no}). Stock is now 0. Write-off {number} is in Returns.",
+    }
 
 
 def _dismiss_all_expired(conn: sqlite3.Connection, _data: dict[str, Any]) -> dict[str, Any]:

@@ -56,7 +56,7 @@ const SALES_PARTIAL_KEYS: Record<string, string[]> = {
     'require_doctor_for_other_schedules',
     'default_doctor',
   ],
-  batch_picker: ['batch_sort_order', 'show_zero_stock'],
+  batch_picker: ['batch_sort_order', 'show_zero_stock', 'hide_expiry_month'],
   sales_return: ['sales_return_lookup_days'],
   sales_bills: ['pdf_save_layout', 'sales_bill_save_dir'],
   upi_payment: ['upi_qr_enabled', 'upi_id', 'upi_qr_amount_mode'],
@@ -1312,6 +1312,13 @@ export function SalesBillingPanel({
             checked={Boolean(salesBilling.show_zero_stock)}
             onChange={(v) =>
               setSalesBilling((s) => ({ ...s, show_zero_stock: v }))
+            }
+          />
+          <Check
+            label="Hide medicines in their expiry month (12/2026 is not sold from 1 December; off = sold until 31 December)"
+            checked={Boolean(salesBilling.hide_expiry_month)}
+            onChange={(v) =>
+              setSalesBilling((s) => ({ ...s, hide_expiry_month: v }))
             }
           />
         </Frame>

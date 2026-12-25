@@ -123,6 +123,36 @@ def is_expired_as_of(expiry_raw: str, as_of: date) -> bool:
     return as_of > cutoff
 
 
+def closed_for_expiry_month(expiry_raw: str, as_of: date) -> bool:
+    """True from the 1st of the month the batch expires in (12/2026: from 1 Dec 2026)."""
+    exp = parse_expiry_as_date(expiry_raw)
+    return bool(exp and as_of >= exp.replace(day=1))
+
+
+def sale_expiry_check(*, editing: bool = False):
+    """The expiry rule for putting a batch on a sale: ``check(expiry, as_of) -> bool``, True =
+    not for sale. Read the setting once and use the check on every row.
+
+    Always is_expired_as_of. With Settings > Sales & Billing > Batch Picker > "Hide medicines in
+    their expiry month" on, the whole expiry month too -- except for a bill already made
+    (``editing``), which keeps what it was sold. Only sales use this: alerts, Inventory's Expired
+    list, Remove expired and returns keep the month end.
+    """
+    if editing:
+        return is_expired_as_of
+    try:
+        from core.sales_medicine_prefs import load_hide_expiry_month_in_sales
+
+        hide_month = load_hide_expiry_month_in_sales()
+    except Exception:
+        hide_month = False
+    if not hide_month:
+        return is_expired_as_of
+    return lambda expiry, as_of: (
+        is_expired_as_of(expiry, as_of) or closed_for_expiry_month(expiry, as_of)
+    )
+
+
 def parse_bill_as_of(raw: Any) -> date:
     """Normalize bill date for sales-as-of filters."""
     from datetime import datetime

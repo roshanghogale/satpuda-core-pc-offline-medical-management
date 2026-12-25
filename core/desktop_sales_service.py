@@ -236,8 +236,9 @@ def list_medicine_names(
     ``reserved`` maps medicine id → qty already on this bill (stock shown is reduced).
     Out-of-stock and expired batches are excluded from the Sales dropdown.
     """
-    from core.batch_visibility import is_expired_as_of, medicine_existed_as_of, medicine_existed_sql
+    from core.batch_visibility import medicine_existed_sql, sale_expiry_check
 
+    not_for_sale = sale_expiry_check(editing=editing)
     as_of = _parse_bill_date(bill_date)
     reserved = reserved or {}
     # Sales picker: never list zero/negative available or expired stock.
@@ -349,7 +350,7 @@ def list_medicine_names(
                     break
                 exp = str(d.get("expiry") or "")
                 try:
-                    if exp and is_expired_as_of(exp, as_of):
+                    if exp and not_for_sale(exp, as_of):
                         continue
                 except Exception:
                     pass
@@ -403,8 +404,9 @@ def list_batches_for_name(
     Expired and out-of-stock (after reserved) batches are hidden unless
     ``include_zero_stock`` is explicitly True.
     """
-    from core.batch_visibility import is_expired_as_of, medicine_existed_sql
+    from core.batch_visibility import medicine_existed_sql, sale_expiry_check
 
+    not_for_sale = sale_expiry_check(editing=editing)
     name = (name or "").strip()
     if not name:
         return {"name": "", "batches": []}
@@ -431,7 +433,7 @@ def list_batches_for_name(
                 )
                 exp = str(b.get("expiry") or "")
                 try:
-                    if exp and is_expired_as_of(exp, as_of):
+                    if exp and not_for_sale(exp, as_of):
                         continue
                 except Exception:
                     pass
@@ -514,7 +516,7 @@ def list_batches_for_name(
         exp = str(d.get("expiry") or "")
         expired = False
         try:
-            expired = bool(exp and is_expired_as_of(exp, as_of))
+            expired = bool(exp and not_for_sale(exp, as_of))
         except Exception:
             expired = False
         if expired:
@@ -548,7 +550,7 @@ def build_line(conn, body: dict[str, Any]) -> dict[str, Any]:
     Body: medicine_id, qty, medicine_discount, bill_date, reserved (optional),
           doctor_name, customer_name (for schedule checks).
     """
-    from core.batch_visibility import is_expired_as_of, medicine_existed_as_of
+    from core.batch_visibility import is_expired_as_of, sale_expiry_check
     from core.layout_config import is_strip_count_type, parse_tablets_per_stripe
     from core.margin_utils import (
         check_item_discount_loss,
@@ -611,6 +613,15 @@ def build_line(conn, body: dict[str, Any]) -> dict[str, Any]:
             return {
                 "ok": False,
                 "error": f"{med['name']} expired on {med['expiry']}.",
+                "code": "expired",
+            }
+        if med.get("expiry") and sale_expiry_check(editing=editing)(str(med["expiry"]), bill_date):
+            return {
+                "ok": False,
+                "error": (
+                    f"{med['name']} is in its expiry month ({med['expiry']}). The setting "
+                    '"Hide medicines in their expiry month" stops its sale.'
+                ),
                 "code": "expired",
             }
     except Exception:

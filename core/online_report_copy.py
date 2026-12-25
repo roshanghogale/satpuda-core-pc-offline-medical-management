@@ -256,6 +256,7 @@ _GET_PATHS = (
     "/api/reports/doctor-margin/rules", "/api/reports/doctor-margin/products",
     "/api/reports/wholesale", "/api/reports/wholesale/parties",
     "/api/export/options",
+    "/api/reports/stock-ledger/options",
     # Cash & Expenses: the register of a day / a month (core/cash_register.py).
     "/api/cash/day", "/api/cash/range",
 )
@@ -263,6 +264,7 @@ _POST_PATHS = (
     "/api/reports/doctor-margin", "/api/reports/doctor-margin/export",
     "/api/reports/wholesale", "/api/reports/wholesale/export",
     "/api/export/run", "/api/settings/payments/report",
+    "/api/reports/stock-ledger", "/api/reports/stock-ledger/export",
     "/api/accounts/export",
     # Cash & Expenses writes too: made on the copy and sent to the server at once
     # (cash_register.online_write; nothing is kept that the server does not take).

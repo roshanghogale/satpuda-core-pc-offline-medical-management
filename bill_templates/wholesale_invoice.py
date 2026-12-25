@@ -546,7 +546,9 @@ body {{ font-family: 'Times New Roman', Times, serif; font-size: 7.6pt; line-hei
 """
 
 
-INVOICE_STYLES = ("classic", "memo")
+# "distributor" is a dot matrix look (core/wholesale_dot_matrix.py, owner 20 Dec 2026): on a
+# laser printer, and in a saved PDF, it prints as the memo, its nearest page look.
+INVOICE_STYLES = ("classic", "memo", "distributor")
 
 
 def invoice_style(style: str | None = None) -> str:
@@ -569,7 +571,7 @@ def render_wholesale_invoices_html(invs: list[dict], *, paper: str = "A5",
     """Several invoices in one document: an A5 landscape page each ("A5"), or two to an A4
     portrait sheet, top and bottom, with a dashed cut line between ("A4")."""
     paper = "A4" if str(paper or "").upper() == "A4" else "A5"
-    memo = invoice_style(style) == "memo"
+    memo = invoice_style(style) in ("memo", "distributor")
     if memo:
         from bill_templates import wholesale_memo
     boxes: list[str] = []

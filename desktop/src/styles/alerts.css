@@ -432,6 +432,39 @@
   border-color: var(--primary);
   color: #fff;
 }
+.alx-act {
+  white-space: nowrap;
+}
+/* The row buttons stay in view when the table is wider than the screen. */
+.alx-table td.alx-act,
+.alx-table thead th.alx-act {
+  position: sticky;
+  right: 0;
+}
+.alx-table thead th.alx-act {
+  z-index: 3;
+}
+.alx-table td.alx-act {
+  z-index: 1;
+}
+.alx-row:not(:hover):not(.is-selected) > td.alx-act {
+  background: var(--surface);
+}
+.alx-row-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.alx-row-del {
+  margin-left: 6px;
+  border-color: #f0b8b3;
+  background: #fdecea;
+  color: #b3261e;
+}
+.alx-row-del:hover:not(:disabled) {
+  background: #b3261e;
+  border-color: #b3261e;
+  color: #fff;
+}
 .alx-empty {
   text-align: center;
   padding: 36px 12px !important;

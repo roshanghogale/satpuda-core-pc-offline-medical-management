@@ -645,8 +645,10 @@ def _offline_first_auto(sync: str) -> bool:
     try:
         from core.offline_first import AUTO_ACTIVATE
         from core.store_link import get_local_android_key
+        from core.sync_prefs import offline_first_on_open_pending
 
-        return bool(AUTO_ACTIVATE and get_local_android_key())
+        wanted = AUTO_ACTIVATE or offline_first_on_open_pending()
+        return bool(wanted and get_local_android_key())
     except Exception:
         return False
 
@@ -1004,6 +1006,9 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             "/api/reports/doctor-margin/rules",
                             "/api/reports/doctor-margin/products",
                             "/api/reports/doctor-margin/saved",
+                            "/api/reports/stock-ledger",
+                            "/api/reports/stock-ledger/options",
+                            "/api/reports/stock-ledger/export",
                             "/api/customers/gst",
                             "/api/voice/pack",
                             "/api/voice/ready",
@@ -1644,6 +1649,17 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                 from core.desktop_export_service import list_schedules_for_export
 
                 _json_response(self, 200, list_schedules_for_export())
+                return
+
+            if path == "/api/reports/stock-ledger/options":
+                # Drug Inspector report (Inventory -> Export): every medicine name once.
+                conn = _db.get("conn")
+                if conn is None:
+                    _json_response(self, 503, {"error": "Database not open"})
+                    return
+                from core.medicine_stock_ledger import ledger_options
+
+                _json_response(self, 200, ledger_options(conn))
                 return
 
             if path == "/api/reports/doctor-margin/options":
@@ -2710,6 +2726,27 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     _json_response(self, 400, {"ok": False, "error": str(exc)})
                 return
+            if path in ("/api/reports/stock-ledger", "/api/reports/stock-ledger/export"):
+                # Drug Inspector report (core/medicine_stock_ledger.py): the preview, or a file /
+                # print. Body {from, to, medicines: [names], format}.
+                from core.medicine_stock_ledger import LedgerError, build_report as ledger_report
+                from core.medicine_stock_ledger import export_report as ledger_export
+
+                body = _read_json_body(self)
+                conn = _db.get("conn")
+                if conn is None:
+                    _json_response(self, 503, {"error": "Database not open"})
+                    return
+                try:
+                    if path.endswith("/export"):
+                        result = ledger_export(conn, body)
+                        _json_response(self, 200 if result.get("ok") else 400, result)
+                    else:
+                        _json_response(self, 200, ledger_report(conn, body))
+                except LedgerError as exc:
+                    _json_response(self, 400, {"ok": False, "error": str(exc)})
+                return
+
             if path in ("/api/reports/doctor-margin", "/api/reports/doctor-margin/export"):
                 # Doctor Margin Report (core/doctor_margin_report.py): the preview, or a file
                 # (xlsx / csv / pdf) / print. Body {from, to, doctor, types, mode, pct, style,
