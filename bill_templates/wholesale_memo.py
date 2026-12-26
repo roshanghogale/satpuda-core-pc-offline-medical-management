@@ -32,8 +32,8 @@ from typing import Any
 
 from core.bill_heading import BILL_OF_SUPPLY_TITLE
 from bill_templates.wholesale_invoice import (
-    _cls, _date, _e, _exp, _f, _line_cells, _m, _mb, _qty, _return_row, _row_entries,
-    _signature, _sub_and_discount, _words,
+    _cls, _date, _e, _exp, _f, _line_cells, _m, _mb, _pct_label, _qty, _return_row,
+    _row_entries, _signature, _sub_and_discount, _words,
 )
 
 STYLE_ID = "memo"
@@ -64,11 +64,9 @@ def _columns(supply: bool) -> list[tuple[str, str, str, str]]:
 
 def _disc_pct(it: dict) -> str:
     """Disc. as the line's discount and scheme together, in percent of its gross."""
-    gross = _f(it.get("gross"))
-    off = _f(it.get("line_discount"))
-    if gross > 0.004 and abs(off) >= 0.005:
-        return f"{off / gross * 100:.1f}"
-    return "0.0"
+    from bill_templates.wholesale_invoice import _disc_pct as pct
+
+    return pct(it, 1)
 
 
 def _cells(it: dict, sr: int, supply: bool) -> dict[str, str]:
@@ -133,9 +131,10 @@ def _totals(inv: dict) -> str:
     gross, disc = _sub_and_discount(inv)
     rows: list[tuple[str, str]] = [("Gross :", _m(gross))]
     if abs(_f(disc)) >= 0.005:
-        rows.append(("Less Discount", _m(disc)))
+        rows.append((_pct_label(inv, "Less Discount", disc, gross), _m(disc)))
     if abs(_f(inv.get("bill_discount"))) >= 0.005:
-        rows.append(("Less Bill Disc", _m(inv.get("bill_discount"))))
+        rows.append((_pct_label(inv, "Less Bill Disc", inv.get("bill_discount"),
+                                _f(gross) - _f(disc)), _m(inv.get("bill_discount"))))
     if not supply:
         tax = _f(inv.get("sgst_total")) + _f(inv.get("cgst_total")) + _f(inv.get("igst_total"))
         rows.append(("Add GST Amount", _m(tax)))

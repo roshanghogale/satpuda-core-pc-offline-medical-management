@@ -1341,6 +1341,17 @@ def get_pharmacy(conn: sqlite3.Connection) -> dict[str, Any]:
         bill["invoice_declaration_default"] = DEFAULT_DECLARATION
     except Exception:
         pass
+    # The wholesale bill's layout options (owner, 25 Dec 2026): DISC% column, the percent
+    # beside the discount totals, Sign of Customer -- the store's settings kv, read by
+    # core/wholesale_sale.wholesale_print_options for every wholesale style.
+    try:
+        from core.wholesale_sale import WHOLESALE_PRINT_OPTIONS, wholesale_print_options
+
+        flags = wholesale_print_options(conn)
+        for name, (key, _default) in WHOLESALE_PRINT_OPTIONS.items():
+            bill[name] = bool(flags[key])
+    except Exception:
+        pass
     return {
         "profile": profile,
         "bill": bill,
@@ -1375,6 +1386,7 @@ def save_pharmacy(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, A
         bill_in.pop("invoice_declaration_default", None)
         if declaration is not None:
             save_invoice_declaration(conn, declaration)
+        save_wholesale_print_options(conn, bill_in)
         heading = bill_in.pop("bill_heading", None)
         reason = bill_in.pop("bill_supply_reason", None)
         if heading is not None or reason is not None:
@@ -1393,6 +1405,10 @@ def save_pharmacy(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, A
         cur.pop("bill_supply_reason", None)
         cur.pop("invoice_declaration", None)
         cur.pop("invoice_declaration_default", None)
+        from core.wholesale_sale import WHOLESALE_PRINT_OPTIONS
+
+        for name in WHOLESALE_PRINT_OPTIONS:
+            cur.pop(name, None)
         cur.update(bill_in)
         # Clamp Print Sales slot copies like Tk (A6≤1, A5≤2, A4≤4; A5 bills A5≤1, A4≤2)
         from core.bill_config import get_bill_format, max_bill_copies
@@ -1722,6 +1738,27 @@ def save_import_prefs(data: dict[str, Any]) -> dict[str, Any]:
 
 # A declaration longer than this would not fit the invoices' footers.
 DECLARATION_MAX = 400
+
+
+def save_wholesale_print_options(conn: sqlite3.Connection, bill_in: dict[str, Any]) -> None:
+    """The wholesale bill's layout ticks (core/wholesale_sale.WHOLESALE_PRINT_OPTIONS) out of
+    a Settings save: each one present goes to the store's settings kv as "1" / "0" and comes
+    off ``bill_in``, so the PC's bill print file never carries it."""
+    from core.wholesale_sale import WHOLESALE_PRINT_OPTIONS
+
+    changed = False
+    for name in WHOLESALE_PRINT_OPTIONS:
+        if name not in bill_in:
+            continue
+        value = bill_in.pop(name)
+        if value is None:
+            continue
+        on = value if isinstance(value, bool) else str(value).strip().lower() in (
+            "1", "true", "yes", "on")
+        _setting_set(conn, name, "1" if on else "0")
+        changed = True
+    if changed:
+        conn.commit()
 
 
 def save_invoice_declaration(conn: sqlite3.Connection, text: Any) -> None:

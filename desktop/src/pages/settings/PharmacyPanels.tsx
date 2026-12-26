@@ -1437,6 +1437,32 @@ export function PharmacyPanel(props: Props) {
             </Help>
           </Frame>
         ) : null}
+        {/* Owner, 25 Dec 2026: the wholesale bill's layout ticks. Store settings
+            (core/wholesale_sale.WHOLESALE_PRINT_OPTIONS), never this PC's print file. */}
+        {isWholesale ? (
+          <Frame title="Wholesale bill layout">
+            <Check
+              label="DISC% column on the bill (each line's discount percent, after RATE)"
+              checked={Boolean(bill.wholesale_disc_column ?? false)}
+              onChange={(v) => setBill((b) => ({ ...b, wholesale_disc_column: v }))}
+            />
+            <Check
+              label="Show the discount percent beside the Discount amount in the totals, e.g. Discount (3.00%)"
+              checked={Boolean(bill.wholesale_disc_percent ?? false)}
+              onChange={(v) => setBill((b) => ({ ...b, wholesale_disc_percent: v }))}
+            />
+            <Check
+              label="Print “Sign of Customer” at the foot of the bill"
+              checked={Boolean(bill.wholesale_customer_sign ?? true)}
+              onChange={(v) => setBill((b) => ({ ...b, wholesale_customer_sign: v }))}
+            />
+            <Help>
+              These apply to the GST Invoice look on paper and on a dot matrix printer. The
+              memo and distributor looks already have a Disc. column; the percent tick works
+              on their discount row too.
+            </Help>
+          </Frame>
+        ) : null}
         <SaveBar
           label="Save Bill Print Style"
           saving={saving}

@@ -1701,6 +1701,36 @@ def declaration_text(conn, shop: dict) -> str:
     return text.replace("{city}", _city(shop.get("address", "")))
 
 
+# The wholesale bill's layout options (owner, 25 Dec 2026): store settings kv, "1" / "0",
+# shown in Settings > Bill Text Lines on wholesale stores. The renderers read them from the
+# invoice context (inv["disc_column"] ...); a bill printed without them looks as before.
+#   wholesale_disc_column   a DISC% column on the classic GST invoice (each line's discount
+#                           and scheme, in percent of its gross; the memo has one already)
+#   wholesale_disc_percent  the percent beside the Discount and Bill Disc amounts in the totals
+#   wholesale_customer_sign "Sign of Customer" at the foot of the classic invoice
+WHOLESALE_PRINT_OPTIONS: dict[str, tuple[str, bool]] = {
+    "wholesale_disc_column": ("disc_column", False),
+    "wholesale_disc_percent": ("disc_percent", False),
+    "wholesale_customer_sign": ("customer_sign", True),
+}
+
+
+def _flag(text: str, default: bool) -> bool:
+    low = str(text or "").strip().lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def wholesale_print_options(conn) -> dict[str, bool]:
+    """The layout options as the renderers want them: {"disc_column": .., "disc_percent": ..,
+    "customer_sign": ..}, each the store's setting or its default."""
+    return {key: _flag(_setting_text(conn, name), default)
+            for name, (key, default) in WHOLESALE_PRINT_OPTIONS.items()}
+
+
 def pack_text(unit: Any, ups: int) -> str:
     """The PACK column: 1x10 for a strip of ten, 100ML for a bottle, blank for a single."""
     u = str(unit or "").strip()
@@ -1824,6 +1854,7 @@ def _invoice_extras(conn, sale: dict, lines: list[dict], shop: dict) -> dict[str
         "total_qty": sum(int(it.get("qty") or 0) for it in lines),
         "declaration": declaration_text(conn, shop),
         "signature_src": signature,
+        **wholesale_print_options(conn),
     }
 
 

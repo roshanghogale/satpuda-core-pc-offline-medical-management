@@ -180,11 +180,14 @@ _C_FOOT = (51, 38, 43)          # + 4 bars = 136
 _C_FOOT_LINES = 13
 
 
-def _classic_columns(intra: bool, supply: bool) -> list[tuple[str, str, str, int]]:
+def _classic_columns(intra: bool, supply: bool,
+                     disc: bool = False) -> list[tuple[str, str, str, int]]:
     cols = [("sr", "S.", "r", 3), ("name", "PRODUCT NAME", "l", 0), ("mfg", "MFG.", "l", 8),
             ("pack", "PACK", "l", 6), ("hsn", "HSN", "c", 8), ("batch", "BATCH", "l", 10),
             ("exp", "EXP.", "c", 5), ("mrp", "MRP", "r", 8), ("qty", "QTY", "r", 5),
             ("free", "FREE", "r", 4), ("rate", "RATE", "r", 8)]
+    if disc:    # the store's wholesale_disc_column setting (owner, 25 Dec 2026)
+        cols.append(("disc", "DISC%", "r", 6))
     if supply:
         pass
     elif intra:
@@ -275,8 +278,11 @@ def _classic_totals(inv: dict, w: int) -> list[str]:
     intra = bool(inv.get("intra_state", True))
     ret = wi._f(inv.get("returns_total"))
     sub, disc = wi._sub_and_discount(inv)
-    rows = [("SUB TOTAL", wi._m(sub)), ("Discount", wi._mb(disc)),
-            ("Bill Disc", wi._mb(inv.get("bill_discount")))]
+    bill_disc = inv.get("bill_discount")
+    rows = [("SUB TOTAL", wi._m(sub)),
+            (wi._pct_label(inv, "Discount", disc, sub), wi._mb(disc)),
+            (wi._pct_label(inv, "Bill Disc", bill_disc, wi._f(sub) - wi._f(disc)),
+             wi._mb(bill_disc))]
     if inv.get("bill_of_supply"):
         pass
     elif intra:
@@ -313,7 +319,8 @@ def _classic_foot(inv: dict, page: int, pages: int) -> list[str]:
             mid += [_bold("BANK DETAILS")] + bank[:4]
         mid += ["", _bold(f"LEDGER BAL. : {wi._ledger(inv)}")]
         mid = mid[:h - 1]
-        mid += [""] * (h - 1 - len(mid)) + ["Sign of Customer"]
+        cust = "Sign of Customer" if inv.get("customer_sign", True) else ""
+        mid += [""] * (h - 1 - len(mid)) + [cust]
         right = _classic_totals(inv, rw)[:h - 1]
         right += [""] * (h - 1 - len(right)) + [_bold(_fit(f"For {name}", rw, "r"))]
     else:
@@ -326,7 +333,8 @@ def _classic_foot(inv: dict, page: int, pages: int) -> list[str]:
 
 def _classic_page(inv: dict, entries: list, page: int, pages: int, wide: bool) -> list[str]:
     supply = bool(inv.get("bill_of_supply"))
-    cols = _classic_columns(bool(inv.get("intra_state", True)), supply)
+    cols = _classic_columns(bool(inv.get("intra_state", True)), supply,
+                            bool(inv.get("disc_column")))
 
     def cells(it, sr):
         return {k: html.unescape(v) for k, v in wi._line_cells(it, sr, supply).items()}
@@ -458,9 +466,10 @@ def _memo_totals(inv: dict, w: int) -> list[str]:
     gross, disc = wi._sub_and_discount(inv)
     rows: list[tuple[str, str]] = [("Gross :", wi._m(gross))]
     if abs(wi._f(disc)) >= 0.005:
-        rows.append(("Less Discount", wi._m(disc)))
+        rows.append((wi._pct_label(inv, "Less Discount", disc, gross), wi._m(disc)))
     if abs(wi._f(inv.get("bill_discount"))) >= 0.005:
-        rows.append(("Less Bill Disc", wi._m(inv.get("bill_discount"))))
+        rows.append((wi._pct_label(inv, "Less Bill Disc", inv.get("bill_discount"),
+                                   wi._f(gross) - wi._f(disc)), wi._m(inv.get("bill_discount"))))
     if not supply:
         tax = (wi._f(inv.get("sgst_total")) + wi._f(inv.get("cgst_total"))
                + wi._f(inv.get("igst_total")))
@@ -805,10 +814,16 @@ def _d_totals(inv: dict) -> list[tuple[str, str]]:
     supply = bool(inv.get("bill_of_supply"))
     gross, disc = wi._sub_and_discount(inv)
     rows = [("Gross Amt.", wi._m(gross))]
+    # The label sits at column 100 of 120 with the amount at the right, so the percent
+    # takes a short form: "Disc 14.50%".
+    short = "{label} {pct:.2f}%"
     if abs(wi._f(disc)) >= 0.005:
-        rows.append(("Less Disc.", wi._m(disc)))
+        rows.append((wi._pct_label(inv, "Less Disc.", disc, gross, short)
+                     .replace("Less Disc. ", "Disc "), wi._m(disc)))
     if abs(wi._f(inv.get("bill_discount"))) >= 0.005:
-        rows.append(("Bill Disc.", wi._m(inv.get("bill_discount"))))
+        rows.append((wi._pct_label(inv, "Bill Disc.", inv.get("bill_discount"),
+                                   wi._f(gross) - wi._f(disc), short)
+                     .replace("Bill Disc. ", "B.Disc "), wi._m(inv.get("bill_discount"))))
     if not supply:
         if inv.get("intra_state", True):
             rows += [("CGST Amount", wi._m(inv.get("cgst_total"))),
