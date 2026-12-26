@@ -1956,6 +1956,39 @@ def mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, 
     return out
 
 
+def _party_storage_name(raw: Any) -> str:
+    """Customer/supplier name the way bills store it: trimmed, single spaces, UPPER CASE.
+
+    Contacts used to keep the typed case while Purchase/Sales save upper-cased the party
+    name, so "Om Pharma" added in Contacts and the first purchase from it made two
+    supplier rows ("Om Pharma" + "OM PHARMA") with the due split between them.
+    """
+    from core.name_utils import storage_name_from_entry
+
+    return storage_name_from_entry(" ".join(str(raw or "").split()))
+
+
+def _refuse_duplicate_party_local(conn: sqlite3.Connection, table: str, name: str) -> None:
+    row = conn.execute(
+        f"SELECT id FROM {table} WHERE UPPER(TRIM(name))=? LIMIT 1", (name,)
+    ).fetchone()
+    if row:
+        what = "Customer" if table == "customers" else "Supplier"
+        raise ValueError(f"{what} '{name}' already exists. Open that row and edit it instead.")
+
+
+def _refuse_duplicate_party_online(kind: str, name: str) -> None:
+    from core.online_catalog import find_customer_by_name, find_supplier_by_name
+
+    finder = find_customer_by_name if kind == "customer" else find_supplier_by_name
+    try:
+        existing = finder(name)
+    except Exception:
+        return
+    if existing and int(existing.get("id") or 0) > 0:
+        raise ValueError(f"{kind.title()} '{name}' already exists. Open that row and edit it instead.")
+
+
 def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
     from core.online_guard import ensure_can_mutate
     from core.sync_prefs import is_online_mode
@@ -2006,9 +2039,10 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
         collection = "customers" if kind == "customer" else "suppliers"
         party = _wholesale_party(data) if kind == "customer" and action in ("add", "update") else {}
         if action == "add":
-            name = str(data.get("name") or "").strip()
+            name = _party_storage_name(data.get("name"))
             if not name:
                 raise ValueError(f"{kind.title()} name is required.")
+            _refuse_duplicate_party_online(kind, name)
             nid = allocate_id(collection)
             doc = {
                 "id": nid,
@@ -2039,7 +2073,7 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
                 {
                     "id": cid,
                     "local_id": cid,
-                    "name": str(data.get("name") or "").strip(),
+                    "name": _party_storage_name(data.get("name")),
                     "phone": str(data.get("phone") or ""),
                     "address": address,
                     **doc_party(party),
@@ -2050,7 +2084,7 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
                 if "gstin" in party:
                     from core.wholesale_party import save_gstin
 
-                    save_gstin(conn, cid, party["gstin"], legal_name=str(data.get("name") or "").strip())
+                    save_gstin(conn, cid, party["gstin"], legal_name=_party_storage_name(data.get("name")))
         elif action == "delete":
             delete_contact_online(collection, int(data["id"]))
         else:
@@ -2128,9 +2162,10 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
         from core.sync_coordinator import after_supplier_deleted, after_supplier_saved
 
         if action == "add":
-            name = str(data.get("name") or "").strip()
+            name = _party_storage_name(data.get("name"))
             if not name:
                 raise ValueError("Supplier name is required.")
+            _refuse_duplicate_party_local(conn, "suppliers", name)
             cur = conn.execute(
                 "INSERT INTO suppliers (name, phone, gstin, address) VALUES (?,?,?,?)",
                 (
@@ -2147,7 +2182,7 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
             conn.execute(
                 "UPDATE suppliers SET name=?, phone=?, gstin=?, address=? WHERE id=?",
                 (
-                    str(data.get("name") or "").strip(),
+                    _party_storage_name(data.get("name")),
                     str(data.get("phone") or ""),
                     str(data.get("gstin") or ""),
                     str(data.get("address") or ""),
@@ -2177,9 +2212,10 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
         from core.sync_coordinator import after_customer_deleted, after_customer_saved
 
         if action == "add":
-            name = str(data.get("name") or "").strip()
+            name = _party_storage_name(data.get("name"))
             if not name:
                 raise ValueError("Customer name is required.")
+            _refuse_duplicate_party_local(conn, "customers", name)
             address = str(data.get("address") or data.get("village") or "")
             party = _wholesale_party(data)
             cur = conn.execute(
@@ -2200,7 +2236,7 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
             conn.execute(
                 "UPDATE customers SET name=?, phone=?, address=? WHERE id=?",
                 (
-                    str(data.get("name") or "").strip(),
+                    _party_storage_name(data.get("name")),
                     str(data.get("phone") or ""),
                     address,
                     cid,
@@ -2209,7 +2245,7 @@ def _mutate_contact(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str,
             if party:
                 from core.wholesale_party import save_party_local
 
-                save_party_local(conn, cid, party, legal_name=str(data.get("name") or "").strip())
+                save_party_local(conn, cid, party, legal_name=_party_storage_name(data.get("name")))
             conn.commit()
             after_customer_saved(conn, cid)
             _ensure_contact_village(conn, address)
