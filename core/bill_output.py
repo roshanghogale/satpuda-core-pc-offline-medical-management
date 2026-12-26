@@ -196,6 +196,8 @@ def _load_sale_data(
     if head:
         _add_customer_gstin(conn, ctx, head[0], head[1])
     attach_bill_returns(conn, ctx, sale_id)
+    if head:
+        hide_dues_when_customer_cleared(conn, ctx, head[0], ctx.cust_name)
     if print_slot:
         settings = get_print_slot_settings(load_bill_print_settings(), print_slot)
     else:
@@ -366,6 +368,7 @@ def _load_sale_data_online(
     from core.bill_context import _build_bill_context
     ctx = _build_bill_context(profile, bill_info, items, pay_mode, cursor)
     _add_customer_gstin(conn, ctx, doc.get("customer_id"), doc.get("bill_date"))
+    hide_dues_when_customer_cleared(conn, ctx, customer_id, bill_info[2])
     if print_slot:
         settings = get_print_slot_settings(load_bill_print_settings(), print_slot)
     else:
@@ -389,6 +392,67 @@ def _add_customer_gstin(conn, ctx, customer_id, bill_date) -> None:
             ctx.extra_meta_rows = list(getattr(ctx, "extra_meta_rows", None) or []) + [("GSTIN", gstin)]
     except Exception:
         pass
+
+
+def _customer_due_now(conn, customer_id, customer_name: str = "") -> float | None:
+    """What the customer owes today; None when it cannot be told (then nothing is hidden).
+
+    Online it is the server's customer row (desktop_settings_service, one small request);
+    otherwise the local ledger (customer_service.get_customer_due). Not cached: a credit
+    bill saved a moment after a cleared one must print its due.
+    """
+    try:
+        cid = int(customer_id or 0)
+    except (TypeError, ValueError):
+        cid = 0
+    name = str(customer_name or "").strip()
+    if cid <= 0 and not name:
+        return None
+    try:
+        from core.sync_prefs import is_online_mode
+
+        online = bool(is_online_mode())
+    except Exception:
+        online = False
+    try:
+        if online:
+            from core.desktop_settings_service import online_customer_remaining_due
+
+            return online_customer_remaining_due(cid, name)
+        if cid > 0:
+            from core.customer_service import get_customer_due
+
+            return float(get_customer_due(conn, cid)[0])
+    except Exception as exc:
+        print(f"[bill_output] customer due now: {type(exc).__name__}: {exc}")
+    return None
+
+
+def hide_dues_when_customer_cleared(conn, ctx, customer_id, customer_name: str = "") -> None:
+    """No due lines on a bill whose customer owes nothing now (owner, 16 Nov 2026).
+
+    A bill keeps the Prev Due it was made with. A shop cleared a patient's bills a week
+    later; every reprint still said "Prev Due 2257 / Total Due 2257" and the customer could
+    hold that paper up as a claim. Now, when the customer's due today is nil, the bill
+    prints no Prev Due, Bill Due or Total Due. A customer who still owes gets the lines as
+    the bill recorded them. Only asked when the bill would print a due line at all.
+    """
+    try:
+        from core.bill_render_utils import bill_due_display, total_due_display
+
+        prev = float(getattr(ctx, "previous_due", 0) or 0)
+        if prev <= 0 and bill_due_display(ctx) <= 0 and total_due_display(ctx) <= 0:
+            return
+        due = _customer_due_now(conn, customer_id, customer_name)
+        if due is None or due > 0.01:
+            return
+        ctx.previous_due = 0.0
+        ctx.previous_credit = 0.0
+        ctx.due_amount = 0.0
+        ctx.total_due = 0.0
+        ctx.due_cleared_now = True
+    except Exception as exc:
+        print(f"[bill_output] due lines: {type(exc).__name__}: {exc}")
 
 
 def _items_per_bill_page(settings: dict, *, dot_matrix: bool = False) -> int:
@@ -437,6 +501,7 @@ def _carry_forward_contexts(ctx, per_items: int):
         out.append(replace(
             ctx,
             items=page_items,
+            bill_items=items,
             returns=page_rets,
             item_sr_offset=i * per_items,
             is_continued=(i < last),
@@ -549,14 +614,15 @@ def _wholesale_invoice_ctx(conn, sale_id, db_path: str | None = None):
     except (TypeError, ValueError):
         return None
     # The store's own connection wrote the bill, so it answers "which kind" at once; every
-    # retail bill stops here.
-    if conn is None or not wholesale_sale.is_wholesale_sale(conn, sid):
+    # retail bill stops here. Online (the bill on the server) a wholesale store asks the
+    # server, and the connection below is that same shell (_open_bill_pdf_conn).
+    if conn is None or not wholesale_sale.is_wholesale_bill(conn, sid):
         return None
     path = resolve_bill_db_path(conn, db_path)
     for attempt in range(4):
         c, own = _open_bill_pdf_conn(conn, path)
         try:
-            if wholesale_sale.is_wholesale_sale(c, sid):
+            if wholesale_sale.is_wholesale_bill(c, sid):
                 return wholesale_sale.invoice_context(c, sid)
         except Exception:
             pass
@@ -1058,19 +1124,38 @@ def _print_bill_dot_matrix_with_slot(
     ws_settings = get_print_slot_settings(load_bill_print_settings(), slot)
     if settings_override:
         ws_settings.update(settings_override)
-    ws = wholesale_invoice_files(conn, sale_id, ws_settings, db_path=db_path)
-    if ws is not None:
-        # A wholesale tax invoice is a page, not a slip: it goes to the slot's printer as
-        # its PDF.
-        html_path, pdf_path = ws
-        if not pdf_path:
-            raise RuntimeError(
-                'Tax invoice HTML was saved, but its PDF could not be created for printing.'
-            )
-        PrinterManager.print_pdf_silently(
-            pdf_path, PrinterManager.get_printer_for_slot(slot), copies=1,
-        )
-        return html_path, pdf_path
+    inv = _wholesale_invoice_ctx(conn, sale_id, db_path)
+    if inv is not None:
+        # A wholesale tax invoice prints as text in its own format, classic or memo, half a
+        # fan-fold sheet a page (core/wholesale_dot_matrix.py; owner, 20 Dec 2026). The PDF
+        # it used to send was a picture: slow and blurred on a 9-pin printer.
+        from core.wholesale_dot_matrix import print_invoice
+
+        # The slot's page copies, as the laser path prints it (Nov 2026).
+        base_settings = load_bill_print_settings()
+        if settings_override:
+            base_settings.update(settings_override)
+        ws_copies = get_print_slot_page_copies(base_settings, slot)
+        ws_printer = PrinterManager.resolve_dot_matrix_printer(
+            PrinterManager.get_printer_for_slot(slot))
+        label = str(ws_settings.get("copy_footer_label") or "").strip()
+        _log_print(f'wholesale dot_matrix bill={inv.get("bill_no")} printer="{ws_printer}" '
+                   f'copies={ws_copies}')
+        try:
+            print_invoice(inv, ws_printer, copies=ws_copies, copy_label=label,
+                          settings=ws_settings)
+        except (DotMatrixPrintError, PrinterError) as exc:
+            live = PrinterManager.find_escp_lx310_printer()
+            if not live or live.lower() == (ws_printer or "").lower():
+                raise RuntimeError(str(exc)) from exc
+            _log_print(f'wholesale dot_matrix retry on "{live}"', level='WARN')
+            try:
+                print_invoice(inv, live, copies=ws_copies, copy_label=label,
+                              settings=ws_settings)
+            except (DotMatrixPrintError, PrinterError) as retry_exc:
+                raise RuntimeError(str(retry_exc)) from retry_exc
+        _log_print(f'wholesale dot_matrix print OK bill={inv.get("bill_no")}')
+        return "", None
 
     base = load_bill_print_settings()
     bill_no, ctx, settings = _load_sale_data_for_pdf(
@@ -1181,8 +1266,15 @@ def print_bill_with_slot(
     *,
     db_path: str | None = None,
     skip_dot_matrix: bool = False,
+    dialog_fallback: bool = True,
 ) -> tuple[str, str | None]:
-    """Render with print slot preset, save PDF(s), then print (silent or dialog)."""
+    """Render with print slot preset, save PDF(s), then print (silent or dialog).
+
+    dialog_fallback=False (the desktop engine): a failed silent print is raised, not turned
+    into a Windows print dialog. The engine has no window, so that dialog opened behind the
+    app, nobody saw it, and it held the print lock -- every later Print Sales 1 / 2 and
+    Sales History print then waited forever while Print All (no lock) still printed
+    (owner, 4 Dec 2026)."""
     from core.printer_manager import PrinterManager
 
     if not skip_dot_matrix and _is_dot_matrix_printer_mode():
@@ -1217,8 +1309,11 @@ def print_bill_with_slot(
                 conn, sale_id, slot, db_path=db_path, settings_override=settings_override,
                 skip_dot_matrix=True,
             )
-        except Exception:
-            pass  # Fall back to the native print dialog below.
+        except Exception as exc:
+            _log_print(f'print_bill_with_slot silent print failed sale_id={sale_id} slot={slot}: {exc}', level='ERROR')
+            if not dialog_fallback:
+                raise
+            # Fall back to the native print dialog below.
 
     base = load_bill_print_settings()
     if settings_override:

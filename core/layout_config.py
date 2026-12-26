@@ -253,11 +253,15 @@ def _get_config_dir():
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config')
 
 def _get_config_path():
-    """Always returns the correct path regardless of os.chdir."""
-    return os.path.join(_get_config_dir(), 'layout_config.txt')
+    """Always returns the correct path regardless of os.chdir -- the open store's own
+    (core/store_prefs.py: each store its own page layout, columns and types, Nov 2026)."""
+    from core.store_prefs import store_file
 
-# Keep for backward compat but don't use at module level
-_CONFIG_PATH = _get_config_path()
+    return store_file(_get_config_dir(), 'layout_config.txt')
+
+# Keep for backward compat but don't use at module level (the PC's file, before each store
+# had its own).
+_CONFIG_PATH = os.path.join(_get_config_dir(), 'layout_config.txt')
 
 # ── which shop's banner this is ─────────────────────────────────────────────
 # layout_config.txt is ONE file for the whole machine, and home_banner_path was

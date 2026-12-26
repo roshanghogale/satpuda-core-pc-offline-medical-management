@@ -91,7 +91,11 @@ def _config_path() -> str:
             'config',
         )
     os.makedirs(base, exist_ok=True)
-    return os.path.join(base, 'printer_settings.json')
+    # The open store's own printers (core/store_prefs.py, Nov 2026): a wholesale invoice
+    # and a retail slip often go to different printers on one PC.
+    from core.store_prefs import store_file
+
+    return store_file(base, 'printer_settings.json')
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────
@@ -587,7 +591,7 @@ class PrinterManager:
             pages = [text]
         all_lines = [ln for pg in pages for ln in pg.splitlines()]
         num_lines = max(1, max(len(pg.splitlines()) for pg in pages))
-        max_cols = max(1, min(120, max((len(line.replace("---BOLD---", "").replace("---NOBOLD---", "")) for line in all_lines), default=110)))
+        max_cols = max(1, min(140, max((len(line.replace("---BOLD---", "").replace("---NOBOLD---", "")) for line in all_lines), default=110)))
         paper = (paper_size or "A6").upper()
         slip_mm = 0.0
         if placement is not None:
@@ -1227,6 +1231,7 @@ class PrinterManager:
                     pdf_path, printer, copies=copies,
                     black_only=cls.is_black_only_print(cfg),
                     landscape='landscape' in (print_settings or '').lower(),
+                    orientation=page_orientation_setting(print_settings),
                 )
                 return
             except Exception as exc:
@@ -1237,6 +1242,9 @@ class PrinterManager:
                 except Exception:
                     pass
         settings_arg = cls.sumatra_print_settings(cfg, print_settings)
+        # No paper= of our own here: Sumatra printers keep the paper they are set
+        # to, as in v1.0.12. Asking a Canon G3010 for A5 (4 Dec) held every bill
+        # in the printer (Vaibhav, 9-10 Dec 2026). Only GDI printers get A5/A6.
         try:
             from core.print_log import print_log
             print_log(
@@ -1354,6 +1362,7 @@ class PrinterManager:
         black_only: bool = False,
         landscape: bool = False,
         dpi_cap: int = 300,
+        orientation: str = '',
     ) -> None:
         """Print a PDF through Windows GDI: each page drawn as a picture on the printer.
 
@@ -1361,6 +1370,12 @@ class PrinterManager:
         printable area is fitted, a smaller one prints at its real size, centred
         across and from the top. Pages are rendered at no more than 300 dpi and
         stretched by the driver, so an A4 page stays near 25 MB instead of 100.
+
+        orientation "portrait" / "landscape" (reports) sets the job's page to it, whatever
+        the printer's own default is, and a page that still lies across the paper is turned
+        to fill it -- a printer left on Landscape in Windows printed an A4 vertical report
+        small in the middle of the sheet (16 Nov 2026). "" (bills) keeps the printer's
+        default, as before.
         """
         import pypdfium2 as pdfium
         import win32con
@@ -1368,8 +1383,16 @@ class PrinterManager:
         from PIL import ImageWin
 
         copies = max(1, min(int(copies or 1), 10))
-        dc = win32ui.CreateDC()
-        dc.CreatePrinterDC(printer_name)
+        orientation = (orientation or '').strip().lower()
+        # A bill (no orientation given) asks the driver for its own paper: an A5 page as A5,
+        # not the printer's default A4 (owner, 4 Dec 2026: "A5 ani A6 la A5 paper chya jagi
+        # A4 paper size ghet aahe"). On A4 the driver centred the A5 page, so an A6 bill on
+        # A6 paper laid across lost its left side. Reports keep their own page rule.
+        paper = '' if orientation else pdf_page_paper(pdf_path)
+        if paper:
+            dc = cls._open_printer_dc(printer_name, orientation, paper)
+        else:
+            dc = cls._open_printer_dc(printer_name, orientation)
         try:
             dpi_x = dc.GetDeviceCaps(win32con.LOGPIXELSX) or 300
             dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY) or 300
@@ -1384,8 +1407,15 @@ class PrinterManager:
                     render_dpi = min(dpi_cap, dpi_x)
                     img = page.render(scale=render_dpi / 72.0).to_pil()
                     img = img.convert('L' if black_only else 'RGB')
-                    turn = (landscape or w_pt > h_pt) and area_h > area_w
-                    if turn:
+                    if orientation in ('portrait', 'landscape'):
+                        page_across = w_pt > h_pt
+                        if page_across and area_h > area_w:
+                            img = img.rotate(90, expand=True)     # as Windows turns landscape
+                            w_pt, h_pt = h_pt, w_pt
+                        elif not page_across and area_w > area_h:
+                            img = img.rotate(-90, expand=True)    # back upright on the sheet
+                            w_pt, h_pt = h_pt, w_pt
+                    elif (landscape or w_pt > h_pt) and area_h > area_w:
                         img = img.rotate(90, expand=True)
                         w_pt, h_pt = h_pt, w_pt
                     # device size of the page at its real size, then shrink to fit
@@ -1412,9 +1442,49 @@ class PrinterManager:
             dc.DeleteDC()
         try:
             from core.print_log import print_log
-            print_log(f'print_pdf_gdi OK printer="{printer_name}" pdf="{pdf_path}" pages={len(pages)} copies={copies}')
+            print_log(f'print_pdf_gdi OK printer="{printer_name}" pdf="{pdf_path}" pages={len(pages)} copies={copies}'
+                      + (f' paper={paper}' if paper else ''))
         except Exception:
             pass
+
+    @classmethod
+    def _open_printer_dc(cls, printer_name: str, orientation: str = '', paper: str = ''):
+        """A printer DC; with orientation "portrait" / "landscape" its page is set to that,
+        with paper "A5" / "A6" its paper size, on the printer's own default settings (tray,
+        quality) otherwise unchanged."""
+        import win32ui
+
+        paper_code = _DMPAPER.get((paper or '').upper(), 0)
+        if orientation in ('portrait', 'landscape') or paper_code:
+            try:
+                import win32con
+                import win32gui
+                import win32print
+
+                handle = win32print.OpenPrinter(printer_name)
+                try:
+                    devmode = win32print.GetPrinter(handle, 2).get('pDevMode')
+                finally:
+                    win32print.ClosePrinter(handle)
+                if devmode is not None:
+                    if orientation in ('portrait', 'landscape'):
+                        devmode.Orientation = (win32con.DMORIENT_LANDSCAPE if orientation == 'landscape'
+                                               else win32con.DMORIENT_PORTRAIT)
+                        devmode.Fields |= win32con.DM_ORIENTATION
+                    if paper_code:
+                        devmode.PaperSize = paper_code
+                        devmode.Fields |= win32con.DM_PAPERSIZE
+                    hdc = win32gui.CreateDC('WINSPOOL', printer_name, devmode)
+                    return win32ui.CreateDCFromHandle(hdc)
+            except Exception as exc:
+                try:
+                    from core.print_log import print_log
+                    print_log(f'printer page {orientation} {paper} not set on "{printer_name}": {exc}', level='WARN')
+                except Exception:
+                    pass
+        dc = win32ui.CreateDC()
+        dc.CreatePrinterDC(printer_name)
+        return dc
 
     @classmethod
     def _save_raw_debug_copy(cls, data: bytes, printer_name: str) -> str:
@@ -1713,6 +1783,59 @@ def save_selected_printer(printer_name: str, **extra) -> None:
 
 def load_selected_printer() -> str:
     return PrinterManager.load_selected_printer()
+
+
+def explain_print_error(exc) -> str:
+    """The Windows printer errors a shop meets, in words the counter can act on; else the
+    error as it is. (4 Dec 2026: a dot matrix shop saw only "(1722, 'OpenPrinter', 'The RPC
+    server is unavailable.')".)"""
+    text = str(exc)
+    low = text.lower()
+    if "1722" in text or "rpc server is unavailable" in low:
+        return (text + " -- Windows could not reach its print service. Either the Print Spooler "
+                "on this PC has stopped (start it: Start > Services > Print Spooler > Start, or "
+                "restart the PC), or the printer is shared from another computer that is off "
+                "or not on this network (switch that computer on, or connect the printer to "
+                "this PC and choose it in Settings > Printer).")
+    if "1801" in text or "printer name is invalid" in low:
+        return (text + " -- the printer chosen in Settings > Printer is not on this PC any more "
+                "(renamed or removed). Choose the printer again there.")
+    return text
+
+
+# Windows DEVMODE paper codes: DMPAPER_A5, DMPAPER_A6.
+_DMPAPER = {'A5': 11, 'A6': 70}
+_PAPER_MM = {'A5': (148, 210), 'A6': (105, 148)}
+
+
+def pdf_page_paper(pdf_path: str) -> str:
+    """"A5" / "A6" when the PDF's first page is that paper (either way round), else "".
+    A4 and other pages say nothing: the printer's default paper stays."""
+    try:
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(pdf_path)
+        try:
+            w_pt, h_pt = doc[0].get_size()
+        finally:
+            doc.close()
+    except Exception:
+        return ''
+    short, long_ = sorted((w_pt / 72 * 25.4, h_pt / 72 * 25.4))
+    for name, (pw, ph) in _PAPER_MM.items():
+        if abs(short - pw) <= 4 and abs(long_ - ph) <= 4:
+            return name
+    return ''
+
+
+def page_orientation_setting(print_settings: str) -> str:
+    """"portrait" | "landscape" when Sumatra's -print-settings names one, else ""."""
+    words = {w.strip().lower() for w in str(print_settings or '').split(',')}
+    if 'landscape' in words:
+        return 'landscape'
+    if 'portrait' in words:
+        return 'portrait'
+    return ''
 
 
 def print_pdf_silently(pdf_path: str, printer_name: str | None = None, copies: int = 1) -> None:

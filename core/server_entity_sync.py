@@ -1921,6 +1921,19 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     local_auto = int(row_a[0] or 0) if row_a else 0
                 except Exception:
                     local_auto = 0
+                # sales.bill_no is UNIQUE: INSERT OR REPLACE below would DELETE a different
+                # local bill holding the same number (two devices, one series). That bill is
+                # moved to the next free local number first; it only runs on a real clash.
+                try:
+                    from core.offline_first.outbox import make_room_for_pulled_bill
+
+                    make_room_for_pulled_bill(conn, sale_id, data.get('bill_no'))
+                except Exception as exc:
+                    print(f'[SYNC] pulled bill number clash: {exc}')
+                    if data.get('bill_no') and cur.execute(
+                            'SELECT 1 FROM sales WHERE bill_no=? AND id<>?',
+                            (data.get('bill_no'), sale_id)).fetchone():
+                        raise                     # never let the REPLACE delete that bill
                 if _sale_stock_affects(local_is_autosave=local_auto):
                     _restore_sale_items_stock(cur, sale_id)
                 cur.execute('DELETE FROM sales_items WHERE sale_id=?', (sale_id,))
@@ -2050,6 +2063,20 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                         data.get('supplier_phone'),
                         data.get('created_at'),
                     ))
+                # purchases.purchase_no is UNIQUE: INSERT OR REPLACE below would DELETE a
+                # different local purchase holding the same number (two devices, one purchase
+                # series since 19 Nov 2026). That purchase moves to the next free local number
+                # first; it only runs on a real clash.
+                try:
+                    from core.offline_first.outbox import make_room_for_pulled_purchase
+
+                    make_room_for_pulled_purchase(conn, purchase_id, data.get('purchase_no'))
+                except Exception as exc:
+                    print(f'[SYNC] pulled purchase number clash: {exc}')
+                    if data.get('purchase_no') and cur.execute(
+                            'SELECT 1 FROM purchases WHERE purchase_no=? AND id<>?',
+                            (data.get('purchase_no'), purchase_id)).fetchone():
+                        raise                     # never let the REPLACE delete that purchase
                 try:
                     from core.purchase_service import _reverse_stock_for_purchase
                     cur.execute(
@@ -2097,6 +2124,11 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     # other way, changing its total (offline-first audit, 23 Oct 2026).
                     'gst_calc_method': data.get('gst_calc_method') or None,
                 }
+                from core.due_fifo import purchase_entry_split
+
+                cash_entry, online_entry = purchase_entry_split(
+                    data.get('cash_paid_at_entry'), data.get('online_paid_at_entry'),
+                    data.get('amount_paid_at_entry'), data.get('amount_paid'))
                 insert_cols = [c for c in base_cols]
                 insert_vals = [
                     purchase_id,
@@ -2112,10 +2144,8 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     float(data.get('final_amount') or 0),
                     float(data.get('amount_paid') or 0),
                     float(data.get('amount_paid_at_entry') or 0),
-                    float(data.get('cash_paid_at_entry')
-                          or data.get('amount_paid_at_entry')
-                          or data.get('amount_paid') or 0),
-                    float(data.get('online_paid_at_entry') or 0),
+                    cash_entry,
+                    online_entry,
                 ]
                 for col, val in extra_map.items():
                     if col in purch_cols:
@@ -2127,6 +2157,11 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                     f"VALUES ({placeholders})",
                     insert_vals,
                 )
+                from core.fy_serial import stamp_pulled_fy_fields
+                stamp_pulled_fy_fields(cur, 'purchases', purchase_id, data.get('purchase_no'),
+                                       data.get('purchase_date'),
+                                       fy_start_year=data.get('fy_start_year'),
+                                       fy_serial=data.get('fy_serial'))
                 for item in data.get('items') or []:
                     medicine_id = int(_line_medicine_id(item))
                     if medicine_id > 0:
@@ -2200,16 +2235,27 @@ def sync_down_doc(conn, collection: str, doc_id: str, data: dict) -> str:
                 except Exception as exc:
                     log.warning('sync purchase apply stock %s: %s', purchase_id, exc)
             elif collection == 'suppliers':
+                # An upsert, not INSERT OR REPLACE: the replace dropped the row's other
+                # columns, the supplier's DL numbers among them, and the next push of
+                # that supplier cleared them on the server too (Nov 2026). A document
+                # that carries dl_numbers sets them; one without keeps this PC's.
+                dl = data.get('dl_numbers')
                 cur.execute('''
-                    INSERT OR REPLACE INTO suppliers
-                    (id, name, phone, address, gstin, total_due, total_credit)
-                    VALUES (?,?,?,?,?,?,?)
+                    INSERT INTO suppliers
+                    (id, name, phone, address, gstin, dl_numbers, total_due, total_credit)
+                    VALUES (?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name=excluded.name, phone=excluded.phone, address=excluded.address,
+                        gstin=excluded.gstin,
+                        dl_numbers=COALESCE(excluded.dl_numbers, suppliers.dl_numbers),
+                        total_due=excluded.total_due, total_credit=excluded.total_credit
                 ''', (
                     int(doc_id),
                     data.get('name', ''),
                     data.get('phone'),
                     data.get('address'),
                     data.get('gstin'),
+                    dl if dl not in (None, '') else None,
                     float(data.get('total_due') or 0),
                     float(data.get('total_credit') or 0),
                 ))

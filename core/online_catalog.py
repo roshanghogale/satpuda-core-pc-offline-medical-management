@@ -1182,8 +1182,12 @@ def search_medicine_names(
     show_zero: bool = True,
     as_of: Any = None,
     reserved: Optional[dict[str, float]] = None,
+    arrival_check: bool = True,
 ) -> list[dict[str, Any]]:
     """Inventory medicine names for Sales dropdown (store-scoped, same as Inventory).
+
+    ``arrival_check=False`` (an old bill being edited): batches that came in after ``as_of``
+    are listed too; expiry is still taken as of ``as_of``.
 
     When ``as_of`` is set, expired batches (as of that date) are excluded from totals.
     ``reserved`` maps medicine id → qty already on the current bill.
@@ -1205,7 +1209,7 @@ def search_medicine_names(
     medicines()
     # Batches that had not come in yet on a past bill date (core.sale_availability).
     missing: frozenset = frozenset()
-    if as_of_date is not None:
+    if as_of_date is not None and arrival_check:
         try:
             from core.sale_availability import batches_missing_on_online
 
@@ -1238,6 +1242,11 @@ def search_medicine_names(
             except (TypeError, ValueError):
                 return 0.0
 
+    # arrival_check is off only for an old bill being edited, which keeps the month end.
+    from core.batch_visibility import sale_expiry_check
+
+    not_for_sale = sale_expiry_check(editing=not arrival_check)
+
     with _lock:
         groups = [
             (k, list(v))
@@ -1255,10 +1264,8 @@ def search_medicine_names(
                 continue
             if as_of_date is not None:
                 try:
-                    from core.batch_visibility import is_expired_as_of
-
                     exp = str(m.get("expiry_date") or "")
-                    if exp and is_expired_as_of(exp, as_of_date):
+                    if exp and not_for_sale(exp, as_of_date):
                         continue
                 except Exception:
                     pass
@@ -1297,8 +1304,10 @@ def batches_for_name(
     *,
     include_zero: bool = False,
     as_of: Any = None,
+    arrival_check: bool = True,
 ) -> list[dict[str, Any]]:
-    """Batches for one medicine name from the name index (no full-catalog scan)."""
+    """Batches for one medicine name from the name index (no full-catalog scan).
+    ``arrival_check=False``: as search_medicine_names."""
     as_of_date = None
     if as_of is not None:
         try:
@@ -1309,7 +1318,7 @@ def batches_for_name(
             as_of_date = None
     # Batches that had not come in yet on a past bill date (core.sale_availability).
     missing: frozenset = frozenset()
-    if as_of_date is not None:
+    if as_of_date is not None and arrival_check:
         try:
             from core.sale_availability import batches_missing_on_online
 

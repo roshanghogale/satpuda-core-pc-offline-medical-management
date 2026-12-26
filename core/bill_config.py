@@ -8,18 +8,24 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 
-def _bill_settings_path() -> str:
+def _pc_settings_dir() -> str:
     if getattr(sys, 'frozen', False):
-        base = os.path.join(
+        return os.path.join(
             os.environ.get('LOCALAPPDATA', os.path.expanduser('~')),
             'VeterinaryApp',
         )
-    else:
-        base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config')
-    return os.path.join(base, 'bill_print_settings.json')
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config')
 
 
-SETTINGS_PATH = _bill_settings_path()
+def _bill_settings_path() -> str:
+    """The open store's own bill print settings (core/store_prefs.py, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_pc_settings_dir(), 'bill_print_settings.json')
+
+
+# The PC's file from before each store had its own (the first copy of every store).
+SETTINGS_PATH = os.path.join(_pc_settings_dir(), 'bill_print_settings.json')
 
 DEFAULT_BILL_PRINT_SETTINGS = {
     "template": "classic",
@@ -283,7 +289,36 @@ AVAILABLE_TEMPLATES = {
     # Owner, 29 Oct 2026: the owner's A6 sample on the dot matrix slip; the normal printer
     # keeps the GST Invoice (core/micropro_bill.A6_TEMPLATE_ID).
     "dot_matrix_a6": "Dot matrix A6 (Total Items, CGST / SGST line)",
+    # Owner, 4 Dec 2026: a shop's GST slip with HSN, GST %, pack and maker on every line
+    # (core/micropro_bill.GST_TEMPLATE_ID); dot matrix only, like the A6 one.
+    "dot_matrix_gst": "Dot matrix GST slip (HSN, GST %, Pack, MFG)",
 }
+
+# Owner, 4 Dec 2026: "the old, new and this new style ... separate, not in the Bill Template
+# options; select it anywhere and it changes everywhere". Bill Template is now the normal
+# printer's bill only, and every dot matrix layout is one "Dot matrix slip style"
+# (dot_matrix_style), the same setting in Bill Template and Paper & Copies. The three slip
+# layouts keep their template ids as style values (core/micropro_bill.SLIP_TEMPLATES).
+BILL_TEMPLATE_CHOICES = {k: AVAILABLE_TEMPLATES[k] for k in ("classic", "legacy")}
+SLIP_TEMPLATE_IDS = ("bill_of_supply", "dot_matrix_a6", "dot_matrix_gst")
+DOT_MATRIX_STYLES = {
+    "compact": "New slip (no blessing, no GST, more medicines)",
+    "classic": "Old slip (blessing, GST INVOICE, GST, wish line)",
+    "bill_of_supply": "Micropro slip (Bill of Supply, no GST)",
+    "dot_matrix_a6": "A6 slip (Total Items, CGST / SGST line)",
+    "dot_matrix_gst": "GST slip (HSN, GST %, Pack, MFG)",
+}
+
+
+def move_slip_template_to_style(settings: Dict[str, Any]) -> Dict[str, Any]:
+    """A file saved when the slips were Bill Templates: the slip becomes the dot matrix
+    style and the Bill Template goes back to GST Invoice (what those slips printed on the
+    normal printer). Changes the dict in place and returns it."""
+    template = str(settings.get("template") or "").strip().lower()
+    if template in SLIP_TEMPLATE_IDS:
+        settings["dot_matrix_style"] = template
+        settings["template"] = "classic"
+    return settings
 
 
 @dataclass
@@ -301,6 +336,8 @@ class BillItem:
     # style prints its Qty as "14xTAB", "1x30 GM" (core/micropro_bill.py).
     type: str = ""
     unit: str = ""
+    # The medicine's HSN code: only the dot matrix GST slip prints it (4 Dec 2026).
+    hsn: str = ""
 
 
 @dataclass
@@ -365,6 +402,9 @@ class BillContext:
     previous_credit: float = 0.0
     due_amount: float = 0.0
     total_due: float = 0.0
+    # The customer owes nothing NOW (core.bill_output): no Prev Due / Bill Due / Total Due
+    # lines, whatever this bill recorded on the day it was made.
+    due_cleared_now: bool = False
     show_upi_qr: bool = False
     upi_qr_src: str = ""
     upi_qr_amount: float = 0.0
@@ -377,6 +417,9 @@ class BillContext:
     # Multi-page dot matrix / PDF pagination (0-based index, total page count).
     page_index: int = 0
     page_count: int = 1
+    # Every medicine of the bill, on each carry-forward page (items holds only the page's):
+    # the GST slip works the whole bill's tax out from them. Empty = items is the whole bill.
+    bill_items: List[BillItem] = field(default_factory=list)
     # Supplier documents (purchase return, reorder): override invoice title / ref line.
     document_title: str = ""
     reference_line: str = ""
@@ -396,12 +439,14 @@ class BillContext:
 
 def load_bill_print_settings() -> Dict[str, Any]:
     settings = dict(DEFAULT_BILL_PRINT_SETTINGS)
+    path = _bill_settings_path()
     try:
-        if os.path.isfile(SETTINGS_PATH):
-            with open(SETTINGS_PATH, "r", encoding="utf-8-sig") as fh:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8-sig") as fh:
                 stored = json.load(fh)
             if isinstance(stored, dict):
                 settings.update(stored)
+                move_slip_template_to_style(settings)
                 # A file from before the Left offset existed: its old horizontal position
                 # becomes the offset once, instead of the 0.8 cm default hiding it.
                 if "dot_matrix_left_offset_cm" not in stored:
@@ -454,7 +499,7 @@ def load_bill_print_settings() -> Dict[str, Any]:
         if not settings.get("recovery_wish_off_migrated"):
             settings["show_recovery_wish"] = False
             settings["recovery_wish_off_migrated"] = True
-            if os.path.isfile(SETTINGS_PATH):
+            if os.path.isfile(path):
                 try:
                     save_bill_print_settings(settings)
                 except Exception:
@@ -488,6 +533,7 @@ def save_bill_print_settings(settings: Dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     merged = dict(DEFAULT_BILL_PRINT_SETTINGS)
     merged.update(settings or {})
+    move_slip_template_to_style(merged)
     # Whatever is saved from here on was chosen with the wish already off by default:
     # never let the one-time switch-off in load_bill_print_settings undo it.
     merged["recovery_wish_off_migrated"] = True

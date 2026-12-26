@@ -252,10 +252,9 @@ def html_to_pdf(
             data = _print(str(target.get("webSocketDebuggerUrl") or ""), w_in, h_in)
             if len(data) <= 500 or not data.startswith(b"%PDF"):
                 return False
-            tmp = pdf_path + ".part"
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp, pdf_path)
+            from core.saved_files import write_file
+
+            write_file(pdf_path, data)
             return True
         except Exception:
             # A browser that misbehaved once is restarted on the next bill.

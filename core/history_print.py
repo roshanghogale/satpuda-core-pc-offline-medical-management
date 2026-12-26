@@ -10,6 +10,16 @@ from typing import Any
 PRINT_ALL_SLOT = 2
 
 
+def _why(exc) -> str:
+    """A printer error in words the counter can act on (core.printer_manager)."""
+    try:
+        from core.printer_manager import explain_print_error
+
+        return explain_print_error(exc)
+    except Exception:
+        return str(exc)
+
+
 def _online_sales_for_print(
     from_iso: str, to_iso: str, schedule: str = ""
 ) -> list[dict[str, Any]]:
@@ -272,7 +282,7 @@ def save_bills_pdf(
                     raise RuntimeError("PDF could not be created (install Edge or Chrome).")
                 parts.extend(got)
             except Exception as exc:
-                failures.append(f"Sale {sale_id}: {exc}")
+                failures.append(f"Sale {sale_id}: {_why(exc)}")
     else:
         from bill_templates.classic import render_classic_bill_html_multi
 
@@ -324,13 +334,14 @@ def save_bills_pdf(
 
 
 def _split_wholesale(conn, sale_ids: list[int]) -> tuple[list[int], list[int]]:
-    """(other bills, wholesale tax invoices) of a Print All list, each in its order."""
-    from core.wholesale_sale import is_wholesale_sale
+    """(other bills, wholesale tax invoices) of a Print All list, each in its order.
+    Online a wholesale store's bills are asked of the server (is_wholesale_bill)."""
+    from core.wholesale_sale import is_wholesale_bill
 
     rest: list[int] = []
     ws: list[int] = []
     for sid in sale_ids:
-        (ws if conn is not None and is_wholesale_sale(conn, sid) else rest).append(sid)
+        (ws if conn is not None and is_wholesale_bill(conn, sid) else rest).append(sid)
     return rest, ws
 
 
@@ -551,10 +562,13 @@ def print_bills_batch(
                     # a nested {"print_slot_N": ...} would NOT survive, because
                     # bill_output resolves the slot from disk before applying it.
                     settings_override=render_settings,
+                    # A bill that does not print is listed in failures, never a hidden
+                    # print window (same rule as Print Sales 1 / 2, 4 Dec 2026).
+                    dialog_fallback=False,
                 )
                 pages += 1
             except Exception as exc:
-                failures.append(f"Sale {sale_id}: {exc}")
+                failures.append(f"Sale {sale_id}: {_why(exc)}")
             time.sleep(0.35)
         return pages, failures
 

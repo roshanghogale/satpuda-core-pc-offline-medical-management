@@ -116,9 +116,10 @@
 /* ---- Wholesale Sales page: the retail bill's layout, cell for cell (owner, 18 Oct 2026) ----
    The header is retail's own .form-grid (5 equal columns, two rows); only the entry row and
    the summary's first column hold more boxes, in the same height. */
-/* one entry row: Medicine | Batch | Qty | Free | Rate | Disc % | Sch % | HSN | Add */
+/* one entry row: Medicine | Batch | Qty | Free | Cost·Rate·A/B/C | Disc % | Sch % | HSN | Add
+   (Rate took 0.4fr of Medicine's width for the cost and the A/B/C dropdown, 9 Dec 2026) */
 .wholesale-sale-page .medsel-grid.ws-medsel {
-  grid-template-columns: 2.4fr 1.15fr 0.6fr 0.55fr 0.85fr 0.55fr 0.55fr 0.75fr auto;
+  grid-template-columns: 2fr 1.15fr 0.6fr 0.55fr 1.25fr 0.55fr 0.55fr 0.75fr auto;
 }
 /* retail's 3 x 2 boxes (Disc % / Disc Rs / Rounding, GST / Cash / Online) are 4 x 2 here:
    Overall Disc % / Rounding / Transport / LR No., E-way / GST / Cash / Online */
@@ -133,7 +134,7 @@
 }
 @media (max-width: 1100px) {
   .wholesale-sale-page .medsel-grid.ws-medsel {
-    grid-template-columns: 2fr 1fr 0.6fr 0.5fr 0.85fr 0.5fr 0.5fr 0.7fr auto;
+    grid-template-columns: 1.65fr 1fr 0.6fr 0.5fr 1.2fr 0.5fr 0.5fr 0.7fr auto;
   }
 }
 @media (max-width: 900px) {
@@ -149,18 +150,58 @@
 .wholesale-sale-page .summary-col {
   min-width: 0;
 }
+/* Cost · Rate cell (owner, 9 Dec 2026): a small read-only cost, the rate, the A/B/C dropdown --
+   all inside the one cell, same height as the other boxes */
 .ws-rate-box {
   position: relative;
+  display: flex;
+  gap: 3px;
+  min-width: 0;
 }
-.ws-rate-box > input {
-  padding-right: 30px;
+.ws-rate-box > input.ws-cost {
+  flex: 0 0 38%;
+  min-width: 0;
+  padding-left: 5px;
+  padding-right: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  cursor: default;
 }
-.ws-rate-box > .chip {
+.ws-rate-box > input.ws-rate-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 4px;
+}
+.ws-rate-box > select.ws-tier {
+  flex: 0 0 34px;
+  width: 34px;
+  min-width: 0;
+  padding: 0 2px;
+  color: transparent;
+  cursor: pointer;
+}
+.ws-rate-box > select.ws-tier option {
+  color: var(--text, #111);
+}
+.ws-rate-box > .ws-tier-face {
   position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
   pointer-events: none;
+  z-index: 1;
+}
+.ws-rate-box > .ws-tier-face.on {
+  color: var(--primary, #1e3a8a);
 }
 .wholesale-sale-page input.ws-over {
   border-color: var(--danger);

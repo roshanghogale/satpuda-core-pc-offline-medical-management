@@ -63,7 +63,7 @@ def _plain(text: str) -> str:
 
 class TheTemplate(unittest.TestCase):
     def test_it_is_the_fourth_choice(self):
-        self.assertEqual(list(AVAILABLE_TEMPLATES)[-1], "dot_matrix_a6")
+        self.assertEqual(list(AVAILABLE_TEMPLATES)[3], "dot_matrix_a6")   # the GST slip came 5th (4 Dec)
         self.assertTrue(mp.is_a6_style(_settings()))
         self.assertFalse(mp.is_a6_style(dict(DEFAULT_BILL_PRINT_SETTINGS, template="bill_of_supply")))
 

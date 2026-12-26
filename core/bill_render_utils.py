@@ -66,6 +66,8 @@ def _ctx_money(ctx, *names: str) -> float:
 
 def bill_due_display(ctx) -> float:
     """Unpaid portion of this bill only: total - returns settled in it - paid."""
+    if getattr(ctx, "due_cleared_now", False):
+        return 0.0
     grand = _ctx_money(ctx, "grand_total") - returns_total_of(ctx)
     paid = _ctx_money(ctx, "amount_paid")
     return round(max(0.0, grand - paid), 2)
@@ -84,7 +86,12 @@ def total_due_display(ctx) -> float:
 
     core.calc_engine.calc_payment_result carries the same figure as
     net_total_due; this is the printing side of it.
+
+    0 when the customer owes nothing now (ctx.due_cleared_now): a reprint of a bill paid
+    later must not tell the customer they still owe what they owed that day.
     """
+    if getattr(ctx, "due_cleared_now", False):
+        return 0.0
     prev = _ctx_money(ctx, "previous_due")
     prev_cr = _ctx_money(ctx, "previous_credit")
     # Returns settled in this bill pay part of it (their credit is not in previous_credit).

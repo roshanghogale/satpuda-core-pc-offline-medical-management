@@ -65,7 +65,11 @@ def _config_dir() -> str:
 
 
 def _legacy_file_path() -> str:
-    return os.path.join(_config_dir(), "billing_layout_prefs.json")
+    # The open store's own copy (core/store_prefs.py, Nov 2026): Online there is no store
+    # file to keep the settings row, so this file is what the next start reads.
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), "billing_layout_prefs.json")
 
 
 def _get_db_conn(conn: Optional[sqlite3.Connection] = None) -> Optional[sqlite3.Connection]:
@@ -147,18 +151,9 @@ def _write_legacy_file(data: dict[str, Any]) -> None:
 
 def _read_history_scope_file() -> Optional[str]:
     try:
-        if getattr(sys, "frozen", False):
-            base = os.path.join(
-                os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
-                "VeterinaryApp",
-            )
-            path = os.path.join(base, "history_scope.txt")
-        else:
-            path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                "config",
-                "history_scope.txt",
-            )
+        from core.history_prefs import _config_path as history_scope_path
+
+        path = history_scope_path()
         if os.path.exists(path):
             scope = open(path, encoding="utf-8").read().strip().lower()
             if scope in ("current_fy", "all"):

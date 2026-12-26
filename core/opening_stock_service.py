@@ -40,8 +40,13 @@ ALIASES: dict[str, tuple[str, ...]] = {
     # opening stock creates no supplier, no bill and no due, so this never
     # reaches the supplier ledger.
     "supplier_name": ("supplier_name", "supplier", "distributor", "party", "from"),
+    # Wholesale store: the selling rates per strip / pack, GST extra. Left out, Rate A / B / C
+    # come from the store's margins over the rate (core/mobile_import_apply._wholesale_rates).
+    "rate_a": ("rate_a", "rate a", "ratea"),
+    "rate_b": ("rate_b", "rate b", "rateb"),
+    "rate_c": ("rate_c", "rate c", "ratec"),
 }
-NUMERIC = ("stock_qty", "extra_medicine", "mrp", "rate", "gst_percent")
+NUMERIC = ("stock_qty", "extra_medicine", "mrp", "rate", "gst_percent", "rate_a", "rate_b", "rate_c")
 COLUMNS = tuple(ALIASES)
 
 
@@ -63,6 +68,9 @@ def template() -> dict[str, Any]:
             "A medicine already on the shelf with the same name and batch is updated, "
             "not added twice.",
             "No supplier, no purchase bill and no payment is created.",
+            "Wholesale store: rate_a / rate_b / rate_c are the selling rates per strip or "
+            "pack. Left empty, they are worked out from the store's Rate A / B / C margins "
+            "over the rate.",
         ],
     }
 

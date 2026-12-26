@@ -225,15 +225,20 @@ def list_medicine_names(
     limit: int = 40,
     bill_date: Any = None,
     reserved: Optional[dict[str, float]] = None,
+    editing: bool = False,
 ) -> dict[str, Any]:
     """
     Step-1 medicine names (aggregated stock) for two-step picker.
+    ``editing``: an old bill is being edited -- every batch in stock is listed, also one that
+    came in after the bill date (owner, 14 Nov 2026: a shop enters old purchase bills late
+    and adds their medicines to old sale bills). A NEW back-dated bill keeps that check.
     Mirrors classic TwoStepMedicineCombo name list.
     ``reserved`` maps medicine id → qty already on this bill (stock shown is reduced).
     Out-of-stock and expired batches are excluded from the Sales dropdown.
     """
-    from core.batch_visibility import is_expired_as_of, medicine_existed_as_of, medicine_existed_sql
+    from core.batch_visibility import medicine_existed_sql, sale_expiry_check
 
+    not_for_sale = sale_expiry_check(editing=editing)
     as_of = _parse_bill_date(bill_date)
     reserved = reserved or {}
     # Sales picker: never list zero/negative available or expired stock.
@@ -255,6 +260,7 @@ def list_medicine_names(
                     show_zero=False,
                     as_of=as_of,
                     reserved=reserved,
+                    arrival_check=not editing,
                 )
             }
     except Exception:
@@ -281,7 +287,7 @@ def list_medicine_names(
     if q:
         where.append("name LIKE ?")
         params.append(f"%{q}%")
-    if "created_at" in cols:
+    if "created_at" in cols and not editing:
         # Last: a sub-query per batch (its first purchase), so it runs on the fewest rows.
         where.append(medicine_existed_sql())
         params.append(as_of.isoformat())
@@ -344,7 +350,7 @@ def list_medicine_names(
                     break
                 exp = str(d.get("expiry") or "")
                 try:
-                    if exp and is_expired_as_of(exp, as_of):
+                    if exp and not_for_sale(exp, as_of):
                         continue
                 except Exception:
                     pass
@@ -390,14 +396,17 @@ def list_batches_for_name(
     bill_date: Any = None,
     reserved: Optional[dict[str, float]] = None,
     include_zero_stock: bool = False,
+    editing: bool = False,
 ) -> dict[str, Any]:
     """Batches for a medicine name (classic step-2 picker data).
+    ``editing``: as list_medicine_names (an old bill being edited lists every batch in stock).
 
     Expired and out-of-stock (after reserved) batches are hidden unless
     ``include_zero_stock`` is explicitly True.
     """
-    from core.batch_visibility import is_expired_as_of, medicine_existed_sql
+    from core.batch_visibility import medicine_existed_sql, sale_expiry_check
 
+    not_for_sale = sale_expiry_check(editing=editing)
     name = (name or "").strip()
     if not name:
         return {"name": "", "batches": []}
@@ -414,7 +423,7 @@ def list_batches_for_name(
             from core.online_catalog import batches_for_name
 
             # Catalog returns raw stock; apply reserved + expiry like offline SQLite path.
-            raw = batches_for_name(name, include_zero=True, as_of=as_of)
+            raw = batches_for_name(name, include_zero=True, as_of=as_of, arrival_check=not editing)
             batches: list[dict[str, Any]] = []
             for b in raw:
                 mid = int(b.get("id") or 0)
@@ -424,7 +433,7 @@ def list_batches_for_name(
                 )
                 exp = str(b.get("expiry") or "")
                 try:
-                    if exp and is_expired_as_of(exp, as_of):
+                    if exp and not_for_sale(exp, as_of):
                         continue
                 except Exception:
                     pass
@@ -457,7 +466,7 @@ def list_batches_for_name(
     params: list[Any] = [name]
     if "is_hidden" in cols:
         where.append("COALESCE(is_hidden,0)=0")
-    if "created_at" in cols:
+    if "created_at" in cols and not editing:
         where.append(medicine_existed_sql())
         params.append(as_of.isoformat())
 
@@ -507,7 +516,7 @@ def list_batches_for_name(
         exp = str(d.get("expiry") or "")
         expired = False
         try:
-            expired = bool(exp and is_expired_as_of(exp, as_of))
+            expired = bool(exp and not_for_sale(exp, as_of))
         except Exception:
             expired = False
         if expired:
@@ -541,7 +550,7 @@ def build_line(conn, body: dict[str, Any]) -> dict[str, Any]:
     Body: medicine_id, qty, medicine_discount, bill_date, reserved (optional),
           doctor_name, customer_name (for schedule checks).
     """
-    from core.batch_visibility import is_expired_as_of, medicine_existed_as_of
+    from core.batch_visibility import is_expired_as_of, sale_expiry_check
     from core.layout_config import is_strip_count_type, parse_tablets_per_stripe
     from core.margin_utils import (
         check_item_discount_loss,
@@ -588,7 +597,9 @@ def build_line(conn, body: dict[str, Any]) -> dict[str, Any]:
 
     # Online too: the catalogue rows carry no created_at, so this used to pass every
     # batch there. core.sale_availability asks the store instead.
-    if not batch_existed_on(conn, medicine_id, bill_date, created_at=med.get("created_at")):
+    # An old bill being edited may take a batch that came in after its date (list_medicine_names).
+    editing = _safe_int(body.get("editing_sale_id")) > 0 or bool(body.get("editing"))
+    if not editing and not batch_existed_on(conn, medicine_id, bill_date, created_at=med.get("created_at")):
         return {
             "ok": False,
             "error": (
@@ -602,6 +613,15 @@ def build_line(conn, body: dict[str, Any]) -> dict[str, Any]:
             return {
                 "ok": False,
                 "error": f"{med['name']} expired on {med['expiry']}.",
+                "code": "expired",
+            }
+        if med.get("expiry") and sale_expiry_check(editing=editing)(str(med["expiry"]), bill_date):
+            return {
+                "ok": False,
+                "error": (
+                    f"{med['name']} is in its expiry month ({med['expiry']}). The setting "
+                    '"Hide medicines in their expiry month" stops its sale.'
+                ),
                 "code": "expired",
             }
     except Exception:
@@ -1936,6 +1956,12 @@ def sales_runtime_prefs(conn=None) -> dict[str, Any]:
             if name not in vis:
                 vis[name] = True
         out["column_visibility"] = vis
+        # Settings -> Column Visibility -> "Billing — Medicine Search List".
+        search = dict(get_column_visibility("billing_search") or {})
+        for name, _ in TABLE_COLUMNS.get("billing_search") or []:
+            if name not in search:
+                search[name] = True
+        out["search_column_visibility"] = search
     except Exception:
         pass
     return out
@@ -2321,8 +2347,14 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
             except Exception:
                 pass
         row = conn.execute(
-            "SELECT id FROM sales WHERE id=?", (int(sale_id),)
+            "SELECT id, bill_no FROM sales WHERE id=?", (int(sale_id),)
         ).fetchone()
+        if row and not bill_no:
+            # A print from Sales History sends only the sale id: name the bill by its
+            # number in a failure, not by the id (4 Dec 2026).
+            from core.fy_serial import display_sales_bill_no
+
+            bill_no = display_sales_bill_no(str(row[1] or ""))
         if not row:
             try:
                 from core.sync_prefs import is_online_mode
@@ -2344,7 +2376,11 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
         used_dot_matrix = bool(_is_dot_matrix_printer_mode())
         # One bill at a time to the printer: two deferred prints of bills saved back to back
         # come out in the order they were saved, not interleaved.
-        _PRINT_LOCK.acquire()
+        if not _PRINT_LOCK.acquire(timeout=_PRINT_LOCK_WAIT_S):
+            raise RuntimeError(
+                "the previous bill is still printing (or a print window is open behind the app). "
+                "Close it, check the printer, then print again."
+            )
         try:
             html_path, pdf_path = _print_now(conn, sale_id, slot, mode, path)
         finally:
@@ -2384,9 +2420,15 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
             "warnings": warnings,
         }
     except Exception as exc:
+        try:
+            from core.printer_manager import explain_print_error
+
+            why = explain_print_error(exc)
+        except Exception:
+            why = str(exc)
         return {
             "ok": False,
-            "error": f"Bill {bill_no or sale_id} print failed: {exc}",
+            "error": f"Bill {bill_no or sale_id} print failed: {why}",
             "sale_id": sale_id,
             "bill_no": bill_no,
             "code": "print_failed",
@@ -2394,6 +2436,8 @@ def print_sale(conn, body: dict[str, Any], *, db_path: str | None = None) -> dic
 
 
 _PRINT_LOCK = threading.Lock()
+# A print never waits on the one before it for ever: it fails with a reason instead.
+_PRINT_LOCK_WAIT_S = 90
 
 
 def _print_now(conn, sale_id: int, slot: int, mode: str, path):
@@ -2403,7 +2447,7 @@ def _print_now(conn, sale_id: int, slot: int, mode: str, path):
         # Classic F9 — still routes to dot-matrix when Settings say so
         return print_bill_silent_with_slot(conn, sale_id, slot, db_path=path)
     # Classic F7/F8 — PrinterManager + bill_print_settings decide everything
-    return print_bill_with_slot(conn, sale_id, slot, hwnd_owner=0, db_path=path)
+    return print_bill_with_slot(conn, sale_id, slot, hwnd_owner=0, db_path=path, dialog_fallback=False)
 
 
 def _prints_without_dialog(mode: str) -> bool:
@@ -2959,7 +3003,7 @@ def get_bill_preview(conn, sale_id: int) -> dict[str, Any]:
         slot_settings = get_print_slot_settings(load_bill_print_settings(), 1)
         from core import wholesale_sale
 
-        if wholesale_sale.is_wholesale_sale(conn, sid):
+        if wholesale_sale.is_wholesale_bill(conn, sid):
             paper = wholesale_sale.invoice_paper(slot_settings)
             inv = wholesale_sale.invoice_context(conn, sid)
             from bill_templates.wholesale_invoice import render_wholesale_invoice_html
@@ -3030,7 +3074,30 @@ def get_bill_details(conn, sale_id: int) -> dict[str, Any]:
             bill_no = display_sales_bill_no(doc.get("bill_no") or "") or (
                 doc.get("bill_no") or ""
             )
+            ws_extra: dict[str, Any] = {}
+            if str(doc.get("invoice_mode") or "").strip().lower() == "wholesale":
+                # A tax invoice reads in packs at its rate without GST, with its free packs
+                # and its tax header -- as the Offline answer below (core/wholesale_sale.py
+                # reads the bill from the server Online).
+                from core import wholesale_sale
+
+                ws_online = wholesale_sale.load_sale(conn, sid)
+                if ws_online.get("ok"):
+                    items = [
+                        {"name": it["name"], "batch": it["batch"], "type": it["type"],
+                         "qty": float(it["qty"]), "free": float(it["free"]),
+                         "rate": float(it["rate"]),
+                         "gst_percent": float(it["gst_percent"]),
+                         "taxable": float(it["taxable"]), "amount": float(it["amount"])}
+                        for it in ws_online["items"]
+                    ]
+                    ws_extra = {k: ws_online[k] for k in (
+                        "buyer_gstin", "buyer_dl", "place_of_supply", "due_date", "transport",
+                        "lr_no", "eway_bill_no", "taxable_total", "cgst_total", "sgst_total",
+                        "igst_total")}
+                    ws_extra["invoice_mode"] = "wholesale"
             return {
+                **ws_extra,
                 "ok": True,
                 "sale_id": sid,
                 "bill_no": bill_no,

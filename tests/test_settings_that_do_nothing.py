@@ -446,9 +446,11 @@ class ThingsTheAdversarialPassFound(unittest.TestCase):
         from core import column_config as cc
 
         offered = {n for n, _ in cc.desktop_table_columns()["purchase"]}
-        for dead in ("Pack", "MRP/Tab", "Rate/Tab"):
+        for dead in ("MRP/Tab", "Rate/Tab"):
             self.assertNotIn(dead, offered)
         self.assertIn("Medicine", offered)
+        # The table draws the line's pack size since 4 Nov 2026 (owner).
+        self.assertIn("Pack", offered)
 
     def test_a_slot_can_still_force_full_size(self):
         """Making "normal" inert would have trapped a dot-matrix shop."""

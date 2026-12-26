@@ -72,6 +72,23 @@ export function MedicineEditDialog({
     type: string
     unit: string
   } | null>(null)
+  // The stock and prices as the dialog opened, in the counting they were saved in. A change of
+  // Type or Tablets/Strip is worked out from these, never from the last keystroke (owner,
+  // 15 Nov 2026: a type changed Others -> Capsule saved 366 capsules as 366 STRIPS, 3660).
+  const baseStock = useRef<{
+    strip: boolean
+    tps: number
+    strips: number
+    extra: number
+    mrp: string
+    rate: string
+  } | null>(null)
+  // The shop typed in Stock / Extra Tablets: a type or unit change no longer recounts them.
+  const stockTyped = useRef(false)
+  // A choice made in the "how was it counted" box moved the prices too.
+  const askApplied = useRef(false)
+  type StockChoice = { stock_strips: string; extra_tablets: string; mrp: string; rate: string; label: string }
+  const [stockAsk, setStockAsk] = useState<{ singles: StockChoice; strips: StockChoice; n: number } | null>(null)
   const [form, setForm] = useState({
     name: '',
     type: '',
@@ -173,6 +190,17 @@ export function MedicineEditDialog({
 
   const applyMedicine = (m: InventoryMedicine) => {
     const strip = Boolean(m.is_strip)
+    baseStock.current = {
+      strip,
+      tps: strip ? Math.max(1, Number(m.tablets_per_stripe) || parseTps(m.unit || '')) : 1,
+      strips: Number(strip ? m.stock_strips : m.stock_qty ?? 0) || 0,
+      extra: strip ? Number(m.extra_tablets) || 0 : 0,
+      mrp: fmtPrice(m.mrp),
+      rate: fmtPrice(m.rate),
+    }
+    stockTyped.current = false
+    askApplied.current = false
+    setStockAsk(null)
     loadedStock.current = {
       stock_strips: String(strip ? m.stock_strips : m.stock_qty ?? 0),
       extra_tablets: String(m.extra_tablets ?? 0),
@@ -209,6 +237,91 @@ export function MedicineEditDialog({
     })
   }
 
+  /** The stock (and, after a choice, the prices) for a new Type / Tablets-per-strip:
+   *  - still a strip type: the same tablets, split again by the new pack;
+   *  - still not one: as it was;
+   *  - strip <-> not strip: the number alone cannot say whether it counted single tablets
+   *    or strips, so the box asks and Save waits for the answer. */
+  const recount = (next: typeof form): typeof form => {
+    const b = baseStock.current
+    if (!b || stockTyped.current) {
+      setStockAsk(null)
+      return next
+    }
+    const toStrip = looksStrip(next.type, next.unit)
+    const tps = toStrip ? parseTps(next.unit) : 1
+    const prices = askApplied.current ? { mrp: b.mrp, rate: b.rate } : {}
+    if (toStrip === b.strip) {
+      setStockAsk(null)
+      askApplied.current = false
+      if (!toStrip) return { ...next, ...prices, stock_strips: String(b.strips), extra_tablets: '0' }
+      const total = b.strips * b.tps + b.extra
+      return {
+        ...next,
+        ...prices,
+        stock_strips: String(Math.floor(total / tps)),
+        extra_tablets: String(total % tps),
+      }
+    }
+    const mrp = Number(b.mrp) || 0
+    const rate = Number(b.rate) || 0
+    const word = /capsule/i.test(next.type || '') ? 'capsules' : 'tablets'
+    if (toStrip) {
+      const n = b.strips
+      setStockAsk({
+        n,
+        singles: {
+          stock_strips: String(Math.floor(n / tps)),
+          extra_tablets: String(n % tps),
+          mrp: fmtPrice(mrp * tps),
+          rate: fmtPrice(rate * tps),
+          label: `${n} single ${word} = ${Math.floor(n / tps)} strips + ${n % tps} (MRP ${fmtPrice(mrp)} each = ${fmtPrice(mrp * tps)} a strip)`,
+        },
+        strips: {
+          stock_strips: String(n),
+          extra_tablets: '0',
+          mrp: b.mrp,
+          rate: b.rate,
+          label: `${n} strips = ${n * tps} ${word} (MRP ${fmtPrice(mrp)} a strip)`,
+        },
+      })
+    } else {
+      const total = b.strips * b.tps + b.extra
+      setStockAsk({
+        n: total,
+        singles: {
+          stock_strips: String(total),
+          extra_tablets: '0',
+          mrp: fmtPrice(mrp / b.tps),
+          rate: fmtPrice(rate / b.tps),
+          label: `${total} single pieces (MRP ${fmtPrice(mrp / b.tps)} each)`,
+        },
+        strips: {
+          stock_strips: String(b.strips),
+          extra_tablets: '0',
+          mrp: b.mrp,
+          rate: b.rate,
+          label: `${b.strips} strips, counted as one each (MRP ${fmtPrice(mrp)} each)`,
+        },
+      })
+    }
+    return { ...next, ...prices, stock_strips: String(b.strips), extra_tablets: String(b.extra) }
+  }
+
+  const chooseStock = (c: StockChoice) => {
+    askApplied.current = true
+    setStockAsk(null)
+    setForm((f) =>
+      syncTabFromStrip({
+        ...f,
+        stock_strips: c.stock_strips,
+        extra_tablets: c.extra_tablets,
+        mrp: c.mrp,
+        rate: c.rate,
+      }),
+    )
+  }
+
   const syncTabFromStrip = (next = form) => {
     if (!looksStrip(next.type, next.unit)) return next
     const tps = parseTps(next.unit)
@@ -240,6 +353,16 @@ export function MedicineEditDialog({
 
   const save = async () => {
     if (!medicineId || readOnly) return
+    if (stockAsk) {
+      setAlert({
+        title: 'Stock',
+        message:
+          'The Type or Tablets/Strip changed how the stock is counted. Choose what the stock ' +
+          'was (single pieces or strips) under Stock before saving.',
+        kind: 'warning',
+      })
+      return
+    }
     if (!form.name.trim()) {
       setAlert({
         title: 'Missing Information',
@@ -391,11 +514,13 @@ export function MedicineEditDialog({
                     onChange={(e) => {
                       const type = e.target.value
                       setForm((f) =>
-                        syncTabFromStrip({
-                          ...f,
-                          type,
-                          is_strip: looksStrip(type, f.unit),
-                        }),
+                        syncTabFromStrip(
+                          recount({
+                            ...f,
+                            type,
+                            is_strip: looksStrip(type, f.unit),
+                          }),
+                        ),
                       )
                     }}
                   >
@@ -437,7 +562,11 @@ export function MedicineEditDialog({
                     min={0}
                     value={form.stock_strips}
                     disabled={readOnly}
-                    onChange={(e) => patch({ stock_strips: e.target.value })}
+                    onChange={(e) => {
+                      stockTyped.current = true
+                      setStockAsk(null)
+                      patch({ stock_strips: e.target.value })
+                    }}
                   />
                 </label>
                 <label className="field">
@@ -449,11 +578,13 @@ export function MedicineEditDialog({
                     onChange={(e) => {
                       const unit = e.target.value
                       setForm((f) =>
-                        syncTabFromStrip({
-                          ...f,
-                          unit,
-                          is_strip: looksStrip(f.type, unit),
-                        }),
+                        syncTabFromStrip(
+                          recount({
+                            ...f,
+                            unit,
+                            is_strip: looksStrip(f.type, unit),
+                          }),
+                        ),
                       )
                     }}
                   />
@@ -467,9 +598,28 @@ export function MedicineEditDialog({
                       min={0}
                       value={form.extra_tablets}
                       disabled={readOnly}
-                      onChange={(e) => patch({ extra_tablets: e.target.value })}
+                      onChange={(e) => {
+                        stockTyped.current = true
+                        setStockAsk(null)
+                        patch({ extra_tablets: e.target.value })
+                      }}
                     />
                   </label>
+                ) : null}
+                {stockAsk && !readOnly ? (
+                  <div className="field" style={{ gridColumn: '1 / -1' }} role="group" aria-label="How the stock was counted">
+                    <span className="field-label">
+                      The stock was counted another way before. {stockAsk.n} in Stock was:
+                    </span>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn btn-secondary" onClick={() => chooseStock(stockAsk.singles)}>
+                        {stockAsk.singles.label}
+                      </button>
+                      <button type="button" className="btn btn-secondary" onClick={() => chooseStock(stockAsk.strips)}>
+                        {stockAsk.strips.label}
+                      </button>
+                    </div>
+                  </div>
                 ) : null}
                 <label className="field">
                   <span className="field-label">{isStrip ? 'MRP (per strip)' : 'MRP'}</span>

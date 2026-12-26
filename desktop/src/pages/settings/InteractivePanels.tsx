@@ -1226,6 +1226,8 @@ const ALERT_SPECS: Record<
     bulkReorder?: boolean
     bulkReturn?: boolean
     dismissRow?: boolean
+    /** Delete on every row: that one batch is written off (stock 0) */
+    deleteRow?: boolean
     dismissAllExpired?: boolean
     dismissAllOos?: boolean
     /** What the Month / Year filter looks at; the date is the row's last (hidden) cell. */
@@ -1286,6 +1288,7 @@ const ALERT_SPECS: Record<
     actionLabel: 'Return',
     bulkReturn: true,
     dismissRow: true,
+    deleteRow: true,
     dismissAllExpired: true,
   },
   near: {
@@ -1607,6 +1610,21 @@ export function AlertsPanel({
     setSelectedIdx(null)
   }
 
+  async function deleteExpired(row?: unknown[]) {
+    if (busy || !row) return
+    if (
+      !window.confirm(
+        `Delete this expired medicine?\n\n${row[0]}\nBatch: ${row[1] || '—'}\nExpiry: ${row[2] || '—'}\nQuantity: ${row[3]}\n\n` +
+          'Only this batch is deleted. Its stock becomes 0 and it is counted as a loss (write-off).\n' +
+          'If it is going back to the supplier, press Cancel and use Return.',
+      )
+    ) {
+      return
+    }
+    await runAction('delete_expired_row', { values: row.slice(0, spec.headers.length) })
+    setSelectedIdx(null)
+  }
+
   async function dismissAllExpired() {
     if (
       !window.confirm(
@@ -1859,6 +1877,15 @@ export function AlertsPanel({
             setSelectedIdx(i)
             void rowAction(rows[i])
           }}
+          onRowDelete={
+            spec.deleteRow
+              ? (i) => {
+                  setSelectedIdx(i)
+                  void deleteExpired(rows[i])
+                }
+              : undefined
+          }
+          busy={busy}
           empty={emptyText}
           limit={ALERT_ROWS_SHOWN}
         />

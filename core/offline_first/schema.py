@@ -336,6 +336,38 @@ def unsent_work(conn: sqlite3.Connection) -> int:
     return int(n or 0)
 
 
+def unsent_work_in_other_stores(open_store_key: str) -> list[tuple[str, int]]:
+    """(store name, changes not sent) for every OTHER store on this PC whose file still holds
+    offline-first work. Only the open store's worker sends: bills made in the wholesale store
+    stay in its file after the switch to retail, and leaving offline-first then left them on
+    this PC for good (an Online PC never reads that file) (Nov 2026)."""
+    import os
+
+    from core.store_manager import get_store_db_path, list_stores
+
+    out: list[tuple[str, int]] = []
+    for s in list_stores():
+        key = str(s.get("store_key") or "")
+        if not key or key == str(open_store_key or ""):
+            continue
+        path = get_store_db_path(key)
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            c = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            continue
+        try:
+            n = unsent_work(c)
+        except sqlite3.Error:
+            n = 0
+        finally:
+            c.close()
+        if n:
+            out.append((str(s.get("display_name") or key), n))
+    return out
+
+
 # Tables whose sync_status the other modes read to find work that never reached the server.
 _SYNC_STATUS_TABLES = ("sales", "purchases", "sales_returns", "purchase_returns", "customer_payments",
                        "supplier_payments", "medicines", "customers", "suppliers")

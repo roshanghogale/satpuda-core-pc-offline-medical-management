@@ -467,9 +467,16 @@ def stamp_pulled_fy_fields(
         return False
     prefix = _SALES_PREFIX if table == "sales" else ""
     serial = _int_or_none(fy_serial) or _parse_serial(code, prefix)
+    fy_given = _int_or_none(fy_start_year)
+    if table in ("sales", "purchases"):
+        # The bill number is what the shop sees: when the server moved a bill to another
+        # number (one sales series, 18 Nov 2026; one purchase series, 19 Nov 2026) the
+        # serial and year follow the number.
+        serial = _parse_serial(code, prefix) or serial
+        fy_given = fy_start_year_in_code(code) or fy_given
     if not serial:
         return False
-    fy = (_int_or_none(fy_start_year) or fy_start_year_in_code(code)
+    fy = (fy_given or fy_start_year_in_code(code)
           or fy_start_year_for_date(str(when or "")[:10] or None))
     cur.execute(f"UPDATE {table} SET fy_start_year=?, fy_serial=? WHERE id=?",
                 (fy, serial, int(row_id)))

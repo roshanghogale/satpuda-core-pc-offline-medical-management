@@ -123,6 +123,36 @@ def is_expired_as_of(expiry_raw: str, as_of: date) -> bool:
     return as_of > cutoff
 
 
+def closed_for_expiry_month(expiry_raw: str, as_of: date) -> bool:
+    """True from the 1st of the month the batch expires in (12/2026: from 1 Dec 2026)."""
+    exp = parse_expiry_as_date(expiry_raw)
+    return bool(exp and as_of >= exp.replace(day=1))
+
+
+def sale_expiry_check(*, editing: bool = False):
+    """The expiry rule for putting a batch on a sale: ``check(expiry, as_of) -> bool``, True =
+    not for sale. Read the setting once and use the check on every row.
+
+    Always is_expired_as_of. With Settings > Sales & Billing > Batch Picker > "Hide medicines in
+    their expiry month" on, the whole expiry month too -- except for a bill already made
+    (``editing``), which keeps what it was sold. Only sales use this: alerts, Inventory's Expired
+    list, Remove expired and returns keep the month end.
+    """
+    if editing:
+        return is_expired_as_of
+    try:
+        from core.sales_medicine_prefs import load_hide_expiry_month_in_sales
+
+        hide_month = load_hide_expiry_month_in_sales()
+    except Exception:
+        hide_month = False
+    if not hide_month:
+        return is_expired_as_of
+    return lambda expiry, as_of: (
+        is_expired_as_of(expiry, as_of) or closed_for_expiry_month(expiry, as_of)
+    )
+
+
 def parse_bill_as_of(raw: Any) -> date:
     """Normalize bill date for sales-as-of filters."""
     from datetime import datetime
@@ -192,7 +222,14 @@ def medicine_existed_as_of(
     """
     True when this medicine batch existed on or before the bill date.
     Uses first purchase date when available; legacy rows with no dates pass.
+
+    A batch no purchase ever brought in (opening stock, a stock import, a medicine added in
+    Inventory) passes on every date: its created_at is the day it was TYPED IN, not the day
+    it came into the shop, and it was on the shelf before that. Hiding it from a back-dated
+    or edited old bill kept opening stock off every old bill (owner, 14 Nov 2026).
     """
+    if _parse_created_date(first_purchase_raw) is None:
+        return True
     added = _medicine_added_date(
         created_at_raw,
         first_purchase_raw=first_purchase_raw,
@@ -224,6 +261,9 @@ def medicine_added_date_sql(alias: str = "") -> str:
     the purchase, so a batch taken in as opening stock in January and restocked
     in May was hidden from a March bill. min() of SQLite is NULL when either side
     is, so each side is tried on its own after it.
+
+    A batch with no purchase at all counts from the start ('1970-01-01'), as
+    medicine_existed_as_of does: opening stock is typed in after it came in.
     """
     created_col = f"{alias}.created_at" if alias else "medicines.created_at"
     first = f"date({first_purchase_date_sql(alias)})"
@@ -231,7 +271,6 @@ def medicine_added_date_sql(alias: str = "") -> str:
     return f"""COALESCE(
         min({first}, {created}),
         {first},
-        {created},
         '1970-01-01'
     )"""
 

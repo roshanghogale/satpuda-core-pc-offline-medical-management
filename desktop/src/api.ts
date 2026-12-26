@@ -63,6 +63,7 @@ export type DesktopUiPrefs = {
   /** Doctor Margin Report: the last Doctor Commission (%) and display style. */
   doctor_margin_pct?: number
   doctor_margin_style?: 'detailed' | 'summary'
+  doctor_margin_exclude?: string[]
 }
 
 async function getJson<T>(path: string): Promise<T> {

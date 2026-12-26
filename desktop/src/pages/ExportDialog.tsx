@@ -6,6 +6,7 @@ import { getApiBase } from '../api'
 import { exportRowsCsv } from './pageChrome'
 import { todayLocal } from '../localDate'
 import { DoctorMarginDialog } from './DoctorMarginDialog'
+import { DrugInspectorDialog } from './DrugInspectorDialog'
 import { useBusinessMode } from '../wholesale/mode'
 import { WholesaleReportsDialog } from '../wholesale/WholesaleReportsDialog'
 
@@ -33,6 +34,9 @@ const DOCTOR_MARGIN: Option = { key: 'doctor_margin', label: 'Doctor Margin Repo
 
 /** Wholesale mode only (Sales History / Inventory): opens WholesaleReportsDialog. */
 const WHOLESALE_REPORTS: Option = { key: 'wholesale_reports', label: 'Wholesale Reports' }
+
+/** Inventory only: opens DrugInspectorDialog (picked medicines' stock register). */
+const DRUG_INSPECTOR: Option = { key: 'drug_inspector', label: 'Drug Inspector Report (medicine stock register)' }
 
 async function fetchOptions(page: string): Promise<Option[]> {
   const res = await fetch(
@@ -149,6 +153,7 @@ export function ExportDialog({
   const [schTo, setSchTo] = useState(to || todayIso())
   const [doctorMarginOpen, setDoctorMarginOpen] = useState(false)
   const [wholesaleOpen, setWholesaleOpen] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const { isWholesale } = useBusinessMode()
 
   useEffect(() => {
@@ -157,11 +162,15 @@ export function ExportDialog({
     setError('')
     setDoctorMarginOpen(false)
     setWholesaleOpen(false)
+    setInspectorOpen(false)
     setBusy(true)
     void fetchOptions(page)
       .then((opts) => {
         if (page === 'sales_history' && !opts.some((o) => o.key === DOCTOR_MARGIN.key)) {
           opts = [...opts, DOCTOR_MARGIN]
+        }
+        if (page === 'inventory' && !opts.some((o) => o.key === DRUG_INSPECTOR.key)) {
+          opts = [...opts, DRUG_INSPECTOR]
         }
         setOptions(opts)
         setReport(opts[0]?.key || 'current_view')
@@ -232,6 +241,10 @@ export function ExportDialog({
     )
   }
 
+  if (inspectorOpen) {
+    return <DrugInspectorDialog onBack={() => setInspectorOpen(false)} onClose={onClose} />
+  }
+
   if (doctorMarginOpen) {
     return (
       <DoctorMarginDialog
@@ -260,6 +273,10 @@ export function ExportDialog({
   const goNextFromReport = () => {
     if (report === DOCTOR_MARGIN.key) {
       setDoctorMarginOpen(true)
+      return
+    }
+    if (report === DRUG_INSPECTOR.key) {
+      setInspectorOpen(true)
       return
     }
     if (report === WHOLESALE_REPORTS.key) {
@@ -518,7 +535,7 @@ export function ExportDialog({
               <fieldset className="export-fieldset">
                 <legend>Export style</legend>
                 <label className="muted" style={{ display: 'block', marginBottom: 4 }}>
-                  Page layout (PDF)
+                  Page layout (PDF and Print)
                 </label>
                 <select
                   className="settings-input"
@@ -706,7 +723,8 @@ export function ExportDialog({
                 {report === 'schedule_report' ? (
                   <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>
                     Print asks for the style first: Standard / Laser (A4
-                    report) or Dot Matrix.
+                    report) or Dot Matrix. The page is the Page layout chosen
+                    under Export style.
                   </p>
                 ) : (
                   <>

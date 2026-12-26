@@ -379,8 +379,9 @@ def _save_font_size(size: int) -> None:
 def get_options() -> dict[str, Any]:
     from core.app_prefs import AVAILABLE_THEMES
     from core.bill_config import (
-        AVAILABLE_TEMPLATES,
+        BILL_TEMPLATE_CHOICES,
         BILL_PRINT_FIELD_OPTIONS,
+        DOT_MATRIX_STYLES,
         BILL_SIZE_DOT_MATRIX,
         BILL_SIZE_NORMAL,
         DEFAULT_BILL_PRINT_SETTINGS,
@@ -435,7 +436,8 @@ def get_options() -> dict[str, Any]:
                 "label": "Modern — ChatGPT deep surfaces & accents",
             },
         ],
-        "templates": [{"value": k, "label": v} for k, v in AVAILABLE_TEMPLATES.items()],
+        "templates": [{"value": k, "label": v} for k, v in BILL_TEMPLATE_CHOICES.items()],
+        "dot_matrix_styles": [{"value": k, "label": v} for k, v in DOT_MATRIX_STYLES.items()],
         "paper_sizes": ["A5", "A6", "A4"],
         "bill_size_modes": [
             {"value": BILL_SIZE_NORMAL, "label": bill_size_mode_label(BILL_SIZE_NORMAL)},
@@ -458,6 +460,8 @@ def get_options() -> dict[str, Any]:
         "wholesale_invoice_styles": [
             {"value": "classic", "label": "GST Invoice (as now)"},
             {"value": "memo", "label": "Tax Invoice — memo style (MRP, Qty, Free first)"},
+            {"value": "distributor",
+             "label": "Distributor bill — dot matrix only (25 cm fan-fold, HSN first)"},
         ],
         "half_positions": [
             {"value": "bottom", "label": "Bottom half"},
@@ -1158,6 +1162,7 @@ def get_sales_billing() -> dict[str, Any]:
     from core.history_prefs import current_fy_label, history_scope_label
     from core.sales_medicine_prefs import (
         load_batch_sort_order,
+        load_hide_expiry_month_in_sales,
         load_show_zero_stock_in_sales,
     )
     from core.sales_return_prefs import load_sales_return_lookup_days
@@ -1194,6 +1199,7 @@ def get_sales_billing() -> dict[str, Any]:
         "billing_layout_version": int(prefs.get("version") or 1),
         "batch_sort_order": load_batch_sort_order(),
         "show_zero_stock": load_show_zero_stock_in_sales(),
+        "hide_expiry_month": load_hide_expiry_month_in_sales(),
         "sales_return_lookup_days": load_sales_return_lookup_days(),
         "pdf_save_layout": load_pdf_save_layout(),
         "sales_bill_save_dir": load_sales_bill_save_dir() or "",
@@ -1214,6 +1220,7 @@ def save_sales_billing(data: dict[str, Any]) -> dict[str, Any]:
     from core.billing_layout_prefs import save_billing_layout_prefs
     from core.sales_medicine_prefs import (
         save_batch_sort_order,
+        save_hide_expiry_month_in_sales,
         save_show_zero_stock_in_sales,
     )
     from core.sales_return_prefs import save_sales_return_lookup_days
@@ -1256,6 +1263,8 @@ def save_sales_billing(data: dict[str, Any]) -> dict[str, Any]:
         save_batch_sort_order(str(data["batch_sort_order"]))
     if "show_zero_stock" in data:
         save_show_zero_stock_in_sales(bool(data["show_zero_stock"]))
+    if "hide_expiry_month" in data:
+        save_hide_expiry_month_in_sales(bool(data["hide_expiry_month"]))
     if "sales_return_lookup_days" in data:
         save_sales_return_lookup_days(int(data["sales_return_lookup_days"]))
     if "pdf_save_layout" in data:
@@ -1322,6 +1331,27 @@ def get_pharmacy(conn: sqlite3.Connection) -> dict[str, Any]:
         bill["bill_supply_reason"] = heading["bill_supply_reason"]
     except Exception:
         pass
+    # The wholesale invoice's declaration (owner, 20 Dec 2026): the store's own words
+    # (settings kv invoice_declaration, read by core/wholesale_sale.declaration_text for
+    # every wholesale style, PDF and dot matrix); empty = the default text.
+    try:
+        from core.wholesale_sale import DEFAULT_DECLARATION
+
+        bill["invoice_declaration"] = _setting_get(conn, "invoice_declaration", "").strip()
+        bill["invoice_declaration_default"] = DEFAULT_DECLARATION
+    except Exception:
+        pass
+    # The wholesale bill's layout options (owner, 25 Dec 2026): DISC% column, the percent
+    # beside the discount totals, Sign of Customer -- the store's settings kv, read by
+    # core/wholesale_sale.wholesale_print_options for every wholesale style.
+    try:
+        from core.wholesale_sale import WHOLESALE_PRINT_OPTIONS, wholesale_print_options
+
+        flags = wholesale_print_options(conn)
+        for name, (key, _default) in WHOLESALE_PRINT_OPTIONS.items():
+            bill[name] = bool(flags[key])
+    except Exception:
+        pass
     return {
         "profile": profile,
         "bill": bill,
@@ -1352,6 +1382,11 @@ def save_pharmacy(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, A
     if "bill" in data and isinstance(data["bill"], dict):
         bill_in = dict(data["bill"])
         # The bill heading is the store's (core/bill_heading.py), never this PC's file.
+        declaration = bill_in.pop("invoice_declaration", None)
+        bill_in.pop("invoice_declaration_default", None)
+        if declaration is not None:
+            save_invoice_declaration(conn, declaration)
+        save_wholesale_print_options(conn, bill_in)
         heading = bill_in.pop("bill_heading", None)
         reason = bill_in.pop("bill_supply_reason", None)
         if heading is not None or reason is not None:
@@ -1368,6 +1403,12 @@ def save_pharmacy(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, A
         cur = load_bill_print_settings()
         cur.pop("bill_heading", None)
         cur.pop("bill_supply_reason", None)
+        cur.pop("invoice_declaration", None)
+        cur.pop("invoice_declaration_default", None)
+        from core.wholesale_sale import WHOLESALE_PRINT_OPTIONS
+
+        for name in WHOLESALE_PRINT_OPTIONS:
+            cur.pop(name, None)
         cur.update(bill_in)
         # Clamp Print Sales slot copies like Tk (A6≤1, A5≤2, A4≤4; A5 bills A5≤1, A4≤2)
         from core.bill_config import get_bill_format, max_bill_copies
@@ -1693,6 +1734,50 @@ def save_import_prefs(data: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         raise RuntimeError(str(exc)) from exc
     return get_import_prefs()
+
+
+# A declaration longer than this would not fit the invoices' footers.
+DECLARATION_MAX = 400
+
+
+def save_wholesale_print_options(conn: sqlite3.Connection, bill_in: dict[str, Any]) -> None:
+    """The wholesale bill's layout ticks (core/wholesale_sale.WHOLESALE_PRINT_OPTIONS) out of
+    a Settings save: each one present goes to the store's settings kv as "1" / "0" and comes
+    off ``bill_in``, so the PC's bill print file never carries it."""
+    from core.wholesale_sale import WHOLESALE_PRINT_OPTIONS
+
+    changed = False
+    for name in WHOLESALE_PRINT_OPTIONS:
+        if name not in bill_in:
+            continue
+        value = bill_in.pop(name)
+        if value is None:
+            continue
+        on = value if isinstance(value, bool) else str(value).strip().lower() in (
+            "1", "true", "yes", "on")
+        _setting_set(conn, name, "1" if on else "0")
+        changed = True
+    if changed:
+        conn.commit()
+
+
+def save_invoice_declaration(conn: sqlite3.Connection, text: Any) -> None:
+    """The wholesale invoice's declaration, the store's own words; empty goes back to the
+    default. One line of text (line breaks become spaces), at most DECLARATION_MAX letters;
+    "{city}" is filled with the shop's town when the bill prints."""
+    clean = " ".join(str(text or "").split())[:DECLARATION_MAX]
+    if clean:
+        _setting_set(conn, "invoice_declaration", clean)
+    else:
+        _ensure_settings_table(conn)
+        conn.execute("DELETE FROM settings WHERE name='invoice_declaration'")
+        try:
+            from core.settings_mirror import remember
+
+            remember("invoice_declaration", "")
+        except Exception:
+            pass
+    conn.commit()
 
 
 def _ensure_settings_table(conn: sqlite3.Connection) -> None:
@@ -6999,6 +7084,11 @@ def import_action(
         from core.desktop_mobile_import_service import open_mobile_server
 
         return open_mobile_server()
+    if action == "allow_mobile_firewall":
+        # One Windows prompt: the shop's phones may reach the receiver (core/lan/firewall.py).
+        from core.desktop_mobile_import_service import allow_mobile_firewall
+
+        return allow_mobile_firewall()
     if action == "stop_mobile":
         from core.desktop_mobile_import_service import stop_mobile_server
 

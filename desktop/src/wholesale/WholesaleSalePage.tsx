@@ -21,6 +21,7 @@
  *    Subtotal / Paid / Margin / Total / Due -> Taxable / CGST + SGST / Paid / Grand Total / Due
  *  so the header is two rows, the summary two rows, and the table gets retail's height. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { AppNavigate } from '../App'
 import {
   fetchBillPreview,
@@ -228,6 +229,10 @@ function money(v: number | undefined | null) {
 /** Rupees as the retail bill shows them: ₹1,234.50 */
 function rs(v: number | undefined | null) {
   return `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function round4(v: number) {
+  return Math.round(v * 10000) / 10000
 }
 
 function num(v: string | number) {
@@ -650,6 +655,40 @@ export function WholesaleSalePage({
       }
     }
     patchPending({ rate: value as unknown as number, rate_tier: t })
+  }
+
+  /** The batch's own Rate A / B / C (only the ones set). */
+  const tiersSet = (l: Line | null) =>
+    (['A', 'B', 'C'] as const).filter((k) => l?.tier_rates && num(l.tier_rates[k]) > 0)
+
+  /** Rate box: the dropdown or Up / Down puts that tier's rate in (owner, 9 Dec 2026). */
+  const pickTier = (k: string) => {
+    if (!pending || !pending.tier_rates || !(num(pending.tier_rates[k]) > 0)) return
+    patchPending({ rate: round4(num(pending.tier_rates[k])) as unknown as number, rate_tier: k })
+  }
+
+  const onRateKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      // Up / Down step through A / B / C here instead of moving to another box.
+      e.preventDefault()
+      e.stopPropagation()
+      const list = tiersSet(pending)
+      if (!list.length) return
+      const at = list.indexOf((pending?.rate_tier || '') as 'A' | 'B' | 'C')
+      const next =
+        at < 0
+          ? e.key === 'ArrowDown' ? 0 : list.length - 1
+          : (at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
+      pickTier(list[next])
+      return
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      // Right / Left always go to the next / previous box from the rate.
+      e.preventDefault()
+      e.stopPropagation()
+      focusNav(e.key === 'ArrowRight' ? NO.disc : NO.free)
+    }
   }
 
   /** Add Medicine / Update Medicine: the entry row goes onto the bill. */
@@ -1270,6 +1309,7 @@ export function WholesaleSalePage({
               onEmptyEnter={() => focusNav(NO.overallDisc)}
               inputRef={medRef}
               hideMrp
+              editing={Boolean(form.editingSaleId)}
             />
           </Field>
           <Field label="Batch">
@@ -1307,25 +1347,63 @@ export function WholesaleSalePage({
               onChange={(e) => patchPending({ free: e.target.value.replace(/[^0-9]/g, '') as unknown as number })}
             />
           </Field>
-          <Field label="Rate" hint="per strip">
+          <Field label="Cost · Rate" hint="per strip">
+            {/* Cost (what the batch was bought at, per strip) to look at; the rate typed, or
+                Rate A / B / C from the dropdown or Up / Down (owner, 9 Dec 2026). */}
             <div className="ws-rate-box">
               <input
                 type="text"
-                className="mono"
+                className="mono ws-cost"
+                readOnly
+                tabIndex={-1}
+                disabled={!pending}
+                value={pending && num(pending.base_rate ?? 0) > 0 ? money(num(pending.base_rate ?? 0)) : ''}
+                placeholder="cost"
+                title={
+                  pending && num(pending.base_rate ?? 0) > 0
+                    ? `Bought at ${money(num(pending.base_rate ?? 0))} per strip`
+                    : 'Purchase cost per strip'
+                }
+              />
+              <input
+                type="text"
+                className="mono ws-rate-in"
                 data-nav-order={NO.rate}
                 data-nav-chain={NAV}
                 disabled={!pending}
                 value={pending ? String(pending.rate) : ''}
+                title="Type the rate, or ↑ / ↓ for Rate A / B / C"
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setRate(e.target.value)}
+                onKeyDown={onRateKey}
               />
-              {pending ? (
-                <span
-                  className={`chip ${pending.rate_tier ? 'chip-H' : 'chip-none'}`}
-                  title={pending.rate_tier ? `Rate ${pending.rate_tier}` : 'Typed / base rate'}
-                >
-                  {pending.rate_tier || '·'}
-                </span>
-              ) : null}
+              <span className={`ws-tier-face${pending?.rate_tier ? ' on' : ''}`} aria-hidden="true">
+                {pending ? pending.rate_tier || '·' : ''}
+              </span>
+              <select
+                className="ws-tier"
+                tabIndex={-1}
+                disabled={!pending || !tiersSet(pending).length}
+                value={pending?.rate_tier || ''}
+                title={
+                  pending && tiersSet(pending).length
+                    ? tiersSet(pending).map((k) => `${k} ${money(num(pending.tier_rates?.[k] ?? 0))}`).join('  ·  ')
+                    : 'No Rate A / B / C on this batch'
+                }
+                onChange={(e) => pickTier(e.target.value)}
+              >
+                <option value="" disabled>
+                  ·
+                </option>
+                {(['A', 'B', 'C'] as const).map((k) => {
+                  const r = num(pending?.tier_rates?.[k] ?? 0)
+                  return (
+                    <option key={k} value={k} disabled={!(r > 0)}>
+                      {r > 0 ? `${k}  ${money(r)}` : `${k}  -`}
+                    </option>
+                  )
+                })}
+              </select>
             </div>
           </Field>
           <Field label="Disc %">

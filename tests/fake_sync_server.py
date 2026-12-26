@@ -113,6 +113,7 @@ class FakeV2Server:
         self.numbering = numbering
         self.blocks: list = []          # (install_id, kind, fy, from, to)
         self.quarantined: list = []     # events refused for a number already held
+        self.released: list = []        # (kind, fy, from_serial, next_serial) given back
 
     # -- bill numbers (numbering=True) ---------------------------------------------------
     _CODE = {"sales": "bill_no", "purchases": "purchase_no"}
@@ -228,7 +229,7 @@ class FakeV2Server:
         @contextlib.contextmanager
         def _bound():
             saved = (client.push, client.changes, client.stock, client.install_id, client.number_block,
-                     client.head_revision, client.number_head)
+                     client.head_revision, client.number_head, client.release_block)
             client.push = lambda events, *_a, **_k: server.push(install_id, events)
             client.changes = lambda after, limit=200: server.changes(after, limit)
             client.stock = lambda ids=None: server.stock(ids)
@@ -236,10 +237,12 @@ class FakeV2Server:
             client.number_block = lambda kind, fy, size: server.number_block(install_id, kind, fy, size)
             client.head_revision = lambda: len(server.feed)
             client.number_head = lambda fy, ranges: server.number_head(fy, ranges)
+            client.release_block = lambda kind, fy, frm, nxt: server.released.append(
+                (kind, int(fy), int(frm), int(nxt))) or {}
             try:
                 yield server
             finally:
                 (client.push, client.changes, client.stock, client.install_id, client.number_block,
-                 client.head_revision, client.number_head) = saved
+                 client.head_revision, client.number_head, client.release_block) = saved
 
         return _bound()

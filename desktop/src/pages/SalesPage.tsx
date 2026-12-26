@@ -904,6 +904,7 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
         const res = await fetchMedicineBatches(name.trim(), {
           bill_date: tabRef.current.billDate,
           reserved,
+          editing: Boolean(tabRef.current.editingSaleId),
         })
         const list = res.batches || []
         if (list.length === 1) {
@@ -1668,6 +1669,7 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
         doctor_name: tab.doctor,
         customer_name: tab.customer,
         reserved,
+        editing_sale_id: tab.editingSaleId || undefined,
       })
       if (!res.ok || !res.line) {
         const title =
@@ -1879,6 +1881,7 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
         doctor_name: tabRef.current.doctor,
         customer_name: tabRef.current.customer,
         reserved: reservedMap,
+        editing_sale_id: tabRef.current.editingSaleId || undefined,
         // Same batch: keep the GST % this line was sold at. build-line would
         // otherwise price it at the medicine's rate today, and saving an edited
         // old bill rewrote its GST.
@@ -2535,6 +2538,7 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
       doctor_name: cur.doctor,
       customer_name: cur.customer,
       reserved: reservedNow(),
+      editing_sale_id: cur.editingSaleId || undefined,
     })
     if (!r.ok || !r.line) return { ok: false, error: r.error || 'Jodta ala nahi', code: r.code }
     lastAlertRef.current = null
@@ -2551,7 +2555,11 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
    *  strips counted in tablets for strip medicines. Used by voice and the regular list. */
   const addMedicineByName = async (name: string, said: number, unit: string) => {
     const cur = tabRef.current
-    const res = await fetchMedicineBatches(name, { bill_date: cur.billDate, reserved: reservedNow() })
+    const res = await fetchMedicineBatches(name, {
+      bill_date: cur.billDate,
+      reserved: reservedNow(),
+      editing: Boolean(cur.editingSaleId),
+    })
     const batches = (res.batches || [])
       .filter((b) => (Number(b.available ?? b.stock) || 0) > 0)
       .sort((x, y) => String(x.expiry).localeCompare(String(y.expiry)))
@@ -3186,6 +3194,7 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
     expiry: colOn('Expiry'),
     qty: colOn('Qty'),
     type: colOn('Type'),
+    pack: colOn('Pack'),
     rate: true, // cost rate — not in Layout keys; keep when MRP shown
     mrp: colOn('MRP'),
     disc: showItemDisc && colOn('Disc ₹'),
@@ -3827,6 +3836,8 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
               onBatchPicked={onBatchPicked}
               onEmptyEnter={() => focusNavOrder(13)}
               inputRef={medRef}
+              columns={prefs?.search_column_visibility || {}}
+              editing={Boolean(tab.editingSaleId)}
             />
           </Field>
           <Field label="Batch">
@@ -3940,6 +3951,7 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
                 {showCol.expiry ? <th>Expiry</th> : null}
                 {showCol.qty ? <th className="numsm">Qty</th> : null}
                 {showCol.type ? <th>Type</th> : null}
+                {showCol.pack ? <th>Pack</th> : null}
                 {showCol.rate ? <th className="numsm">Rate</th> : null}
                 {showCol.mrp ? <th className="numsm">MRP</th> : null}
                 {showCol.disc ? (
@@ -4036,6 +4048,9 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
                       </td>
                     ) : null}
                     {showCol.type ? <td>{it.type || '—'}</td> : null}
+                    {showCol.pack ? (
+                      <td className="mono">{String(it.unit || '').trim() || '—'}</td>
+                    ) : null}
                     {showCol.rate ? (
                       <td
                         className="numsm mono"
@@ -4104,6 +4119,7 @@ const SALE_PAYMENT_MODES = ['Cash', 'Due']
                     ...(showCol.expiry ? ['expiry'] : []),
                     ...(showCol.qty ? ['qty'] : []),
                     ...(showCol.type ? ['type'] : []),
+                    ...(showCol.pack ? ['pack'] : []),
                     ...(showCol.rate ? ['rate'] : []),
                     ...(showCol.mrp ? ['mrp'] : []),
                     ...(showCol.disc ? ['disc'] : []),

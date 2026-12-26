@@ -121,8 +121,10 @@ def _shop_name_pt(name: str) -> float:
 
 # ── the parts of one box ──────────────────────────────────────────────────────
 
-def _columns(intra: bool, supply: bool = False) -> list[tuple[str, str, str, str]]:
-    """(key, header, align, width) of the item table; the name takes what is left."""
+def _columns(intra: bool, supply: bool = False,
+             disc: bool = False) -> list[tuple[str, str, str, str]]:
+    """(key, header, align, width) of the item table; the name takes what is left. ``disc``
+    adds the DISC% column (the store's wholesale_disc_column setting, owner 25 Dec 2026)."""
     cols = [
         ("sr", "S.", "c", "3.2%"), ("name", "PRODUCT NAME", "l", ""),
         ("mfg", "MFG.", "l", "7.8%"), ("pack", "PACK", "l", "5.6%"),
@@ -131,6 +133,8 @@ def _columns(intra: bool, supply: bool = False) -> list[tuple[str, str, str, str
         ("qty", "QTY", "r", "4.4%"), ("free", "FREE", "r", "4.2%"),
         ("rate", "RATE", "r", "6.6%"),
     ]
+    if disc:
+        cols.append(("disc", "DISC%", "r", "5%"))
     if supply:
         pass                    # a Bill of Supply states no tax
     elif intra:
@@ -153,6 +157,31 @@ def _line_tax(it: dict) -> float:
 def _line_off(it: dict) -> float:
     off = it.get("line_discount")
     return _f(it.get("item_discount") if off is None else off)
+
+
+def _line_gross(it: dict) -> float:
+    gross = it.get("gross")
+    if gross is None:
+        gross = _f(it.get("qty")) * _f(it.get("rate"))
+    return _f(gross)
+
+
+def _disc_pct(it: dict, places: int = 1) -> str:
+    """A line's discount and scheme together, in percent of its gross (the DISC% column)."""
+    gross = _line_gross(it)
+    off = _line_off(it)
+    if gross > 0.004 and abs(off) >= 0.005:
+        return f"{off / gross * 100:.{places}f}"
+    return f"{0:.{places}f}"
+
+
+def _pct_label(inv: dict, label: str, part: Any, base: Any,
+               fmt: str = "{label} ({pct:.2f}%)") -> str:
+    """A totals label with the discount's percent of its base after it -- "Discount (3.00%)"
+    -- when the store asked for it (wholesale_disc_percent); else the label alone."""
+    if not inv.get("disc_percent") or abs(_f(part)) < 0.005 or _f(base) <= 0.004:
+        return label
+    return fmt.format(label=label, pct=_f(part) / _f(base) * 100)
 
 
 def _supply_gross(it: dict, gross: Any) -> float:
@@ -185,6 +214,7 @@ def _line_cells(it: dict, sr: int, supply: bool = False) -> dict[str, str]:
         "qty": _qty(it.get("qty")),
         "free": _qty(it.get("free")),
         "rate": _m(rate),
+        "disc": _disc_pct(it, 2),
         "sgst": f"{pct / 2:.2f}",
         "cgst": f"{pct / 2:.2f}",
         "igst": f"{pct:.2f}",
@@ -236,7 +266,7 @@ def _return_row(r: Any, cols: list) -> str:
 
 def _items_table(inv: dict, entries: Iterable[tuple[str, Any]]) -> str:
     supply = bool(inv.get("bill_of_supply"))
-    cols = _columns(bool(inv.get("intra_state", True)), supply)
+    cols = _columns(bool(inv.get("intra_state", True)), supply, bool(inv.get("disc_column")))
     colgroup = "".join(f"<col style='width:{w}'>" if w else "<col>" for _k, _h, _a, w in cols)
     head = "".join(f"<th>{_e(h)}</th>" for _k, h, _a, _w in cols)
     body = []
@@ -322,9 +352,10 @@ def _totals(inv: dict) -> str:
     intra = bool(inv.get("intra_state", True))
     ret = _f(inv.get("returns_total"))
     sub, disc = _sub_and_discount(inv)
+    bill_disc = inv.get("bill_discount")
     rows = [("SUB TOTAL", _m(sub)),
-            ("Discount", _mb(disc)),
-            ("Bill Disc", _mb(inv.get("bill_discount")))]
+            (_pct_label(inv, "Discount", disc, sub), _mb(disc)),
+            (_pct_label(inv, "Bill Disc", bill_disc, _f(sub) - _f(disc)), _mb(bill_disc))]
     if inv.get("bill_of_supply"):
         pass                    # no tax rows
     elif intra:
@@ -436,6 +467,9 @@ def _box(inv: dict, entries: list, page: int, pages: int, copy_label: str) -> st
         foot_right = ""
     label = f"<div class='copy-label'>{_e(copy_label)}</div>" if copy_label else ""
     sign = _signature(inv) if last else ""
+    # "Sign of Customer" unless the store turned it off (wholesale_customer_sign); the empty
+    # div keeps "For SHOP" at the right.
+    cust = "Sign of Customer" if inv.get("customer_sign", True) else ""
     return f"""<div class="inv">
   <div class="head">
     <div class="h-left">{''.join(left)}</div>
@@ -448,7 +482,7 @@ def _box(inv: dict, entries: list, page: int, pages: int, copy_label: str) -> st
     <div class="f-mid">{foot_mid}</div>
     <div class="f-right">{foot_right}</div>
     <div class="f-sign">
-      <div class="sign-cust">Sign of Customer</div>
+      <div class="sign-cust">{cust}</div>
       <div class="sign-shop">{sign}<span>For {_e(name.upper())}</span></div>
     </div>
   </div>
@@ -546,7 +580,9 @@ body {{ font-family: 'Times New Roman', Times, serif; font-size: 7.6pt; line-hei
 """
 
 
-INVOICE_STYLES = ("classic", "memo")
+# "distributor" is a dot matrix look (core/wholesale_dot_matrix.py, owner 20 Dec 2026): on a
+# laser printer, and in a saved PDF, it prints as the memo, its nearest page look.
+INVOICE_STYLES = ("classic", "memo", "distributor")
 
 
 def invoice_style(style: str | None = None) -> str:
@@ -569,7 +605,7 @@ def render_wholesale_invoices_html(invs: list[dict], *, paper: str = "A5",
     """Several invoices in one document: an A5 landscape page each ("A5"), or two to an A4
     portrait sheet, top and bottom, with a dashed cut line between ("A4")."""
     paper = "A4" if str(paper or "").upper() == "A4" else "A5"
-    memo = invoice_style(style) == "memo"
+    memo = invoice_style(style) in ("memo", "distributor")
     if memo:
         from bill_templates import wholesale_memo
     boxes: list[str] = []

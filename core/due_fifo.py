@@ -42,6 +42,24 @@ def purchase_entry_paid(row: dict | None) -> float:
     return _r2(row.get("amount_paid") or 0)
 
 
+def purchase_entry_split(cash, online, at_entry, paid) -> tuple[float, float]:
+    """(cash, online) paid when the purchase was entered, for writing a purchase row.
+
+    An old purchase with no cash / online split has only the whole amount: that is Cash. A
+    purchase paid fully ONLINE has cash 0 and its split is already complete. Reading that 0 as
+    "no split" wrote the amount as cash AND as online, so the payment counted twice and a
+    supplier paid in full showed a Previous Credit nobody gave (store 4, 17 Dec 2026).
+    A row already stored that way (cash = online = the whole payment) is read as online only.
+    """
+    c, o = _r2(cash), _r2(online)
+    whole = _r2(at_entry) or _r2(paid)
+    if not c and not o:
+        return whole, 0.0
+    if c > 0 and c == o == whole:
+        return 0.0, o
+    return c, o
+
+
 def fifo_paid_via_by_bill(
     purchases: list[dict],
     payments: list[dict],

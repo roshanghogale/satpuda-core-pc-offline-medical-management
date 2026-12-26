@@ -384,6 +384,11 @@ def _activate_trial_locked(name: str, mode: str, confirm_new: bool = False) -> d
 
     store_key = get_active_store_key() or "Store_Default"
     _save_local(android_key, store_key)
+    if mode == MODE_ONLINE:
+        # A new install opens in offline-first (owner, 13 Dec 2026): sync_prefs.
+        from core.sync_prefs import mark_offline_first_on_open
+
+        mark_offline_first_on_open()
 
     # Pin this PC to the store the server just made. Without the pin, a later
     # ensure_active_store_on_server matches on the display NAME, and a trial

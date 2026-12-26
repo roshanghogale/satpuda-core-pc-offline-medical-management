@@ -1774,6 +1774,8 @@ def _schedule_standard_pdf_bytes(data: dict[str, Any], *, do_print: bool = False
     html, orientation = std.build_html(
         headers=cols, rows=rows, title=title, schedule_label=sch_label,
         date_range=date_range, store=store,
+        # the Page layout picked in the dialog (it was ignored here before 16 Nov 2026)
+        orientation=std.page_orientation(str(meta.get("page_layout") or "")),
     )
     base_name = f"{data.get('filename') or 'schedule_report'}_A4"
     pdf_path, html_path = std.save_pdf(html, base_name, orientation)
@@ -2038,7 +2040,7 @@ def _alerts_pdf(path: str, title: str, sections, landscape: bool = True, kinds=N
     html = (f"<!DOCTYPE html><html><head><meta charset=UTF-8><title>{esc(title)}</title>"
             f"<style>{_ALERT_PDF_CSS.replace('A4 landscape', 'A4 landscape' if landscape else 'A4 portrait')}</style>"
             f"</head><body><h2>{esc(title)}</h2>"
-            f"<p>{datetime.now().strftime('%d/%m/%Y %H:%M')}</p>{body}</body></html>")
+            f"{body}</body></html>")
     from core.document_output import save_html_as_pdf
 
     pdf_path, html_path = save_html_as_pdf(html, path)
@@ -2135,7 +2137,6 @@ def export_alert_sections(body: dict[str, Any]) -> dict[str, Any]:
     if not sections or not any(rows for _, _, rows in sections):
         return {"ok": False, "error": "Export karayla kahi nahi — yaadi rikami aahe."}
     title = str(body.get("title") or "Alert & Monitoring")
-    stamp = date.today().isoformat()
     wanted = str(body.get("file_name") or "").strip()
     if wanted:
         base = file_slug(wanted, "alerts")
@@ -2143,7 +2144,7 @@ def export_alert_sections(body: dict[str, Any]) -> dict[str, Any]:
         by = "supplier_and_area" if len(grouped_by) > 1 else next(iter(grouped_by))
         base = f"{file_slug(title, 'alerts')}_by_{by}"
     else:
-        base = f"alerts_{stamp}"
+        base = "alerts"   # the save adds the date and time (saved_files.dated_name)
     if grouped and not re.search(r"supplier|area", title, re.I):
         if grouped_by == {"area"}:
             title = f"{title} — village / area-wise"
@@ -2483,7 +2484,7 @@ def _payment_report_pdf(path: str, title: str, subtitle: str, lines, columns: li
     )
     html = (f"<!DOCTYPE html><html><head><meta charset=UTF-8><title>{esc(title)}</title>"
             f"<style>{css}</style></head><body><h2>{esc(title)}</h2>"
-            f"<p>{esc(subtitle)} · {datetime.now().strftime('%d/%m/%Y %H:%M')}</p>"
+            f"<p>{esc(subtitle)}</p>"
             f"<table><thead><tr>{hdr}</tr></thead><tbody>{trs}</tbody></table></body></html>")
     from core.document_output import save_html_as_pdf
 

@@ -17,11 +17,21 @@ TABLE_COLUMNS = {
         ('Expiry', 'medicines.expiry_date'),
         ('Qty', 'sales_items.qty'),
         ('Type', 'medicines.type'),
+        # Pack size (tablets a strip, ml a bottle) -- owner, 4 Nov 2026.
+        ('Pack', 'medicines.unit'),
         ('MRP', 'medicines.mrp'),
         ('Disc ₹', 'sales_items.item_discount'),
         ('Amount', 'sales_items.amount'),
         ('Schedule', 'medicines.schedule'),
         ('Location', 'medicines.location'),
+    ],
+    # The Sales screen's medicine search list (name list and batch list); the
+    # medicine name itself always shows.
+    'billing_search': [
+        ('Stock', 'medicines.stock_qty'),
+        ('MRP', 'medicines.mrp'),
+        ('Pack', 'medicines.unit'),
+        ('Schedule', 'medicines.schedule'),
     ],
     'inventory': [
         ('Name', 'medicines.name'),
@@ -213,8 +223,9 @@ EXPORT_REPORTS = {
 DESKTOP_MISSING_COLUMNS = {
     'sales_history': {'Schedule'},
     'purchase_history': {'Paid via Payment', 'Returns', 'Items'},
-    # The Purchase items table draws fifteen of the eighteen registry columns.
-    'purchase': {'Pack', 'MRP/Tab', 'Rate/Tab'},
+    # The Purchase items table draws sixteen of the eighteen registry columns
+    # (Pack since 4 Nov 2026).
+    'purchase': {'MRP/Tab', 'Rate/Tab'},
 }
 
 
@@ -229,6 +240,7 @@ def desktop_table_columns():
 
 PAGE_LABELS = {
     'billing': 'Billing — Selected Medicines',
+    'billing_search': 'Billing — Medicine Search List',
     'inventory': 'Inventory — Medicine List',
     'sales_history': 'Sales History — Bills List',
     'purchase_history': 'Purchase History — Purchases List',

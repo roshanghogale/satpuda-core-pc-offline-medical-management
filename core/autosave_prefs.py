@@ -18,12 +18,19 @@ def _config_dir() -> str:
     )
 
 
+def _store_file(name: str) -> str:
+    """This setting for the open store (core/store_prefs.py: each store its own, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), name)
+
+
 def _enabled_path() -> str:
-    return os.path.join(_config_dir(), "autosave_enabled.txt")
+    return _store_file("autosave_enabled.txt")
 
 
 def _interval_path() -> str:
-    return os.path.join(_config_dir(), "autosave_interval_seconds.txt")
+    return _store_file("autosave_interval_seconds.txt")
 
 
 def load_autosave_enabled() -> bool:

@@ -13,7 +13,8 @@ Input, already read from the books (core/doctor_margin_report.py on this PC):
   purchases: [{medicine_id, qty, free_qty, item_amount, units}]
              units = sale units in one purchased pack (tablets per strip for strip
              medicines, else 1)
-  opts:      {mode: 'regular'|'injection', pct, types: [..] | None, doctor: '' | name}
+  opts:      {mode: 'regular'|'injection', pct, types: [..] | None, doctor: '' | name,
+              exclude: [medicine names] | None}
 
 The rules:
  - Scheme-adjusted effective purchase rate of a batch (medicine row) = what its purchase
@@ -24,8 +25,12 @@ The rules:
  - A line's eligible sale amount is its amount after line discount, times the bill's
    total / the sum of its lines (the bill discount and rounding shared out, never counted
    twice), less what came back on a return of that bill (in proportion to qty).
- - Regular report: every type except injections (or the types chosen, injections never);
-   commission = eligible sale amount x pct / 100; store remaining = profit - commission.
+ - Regular report: every type except injections, or the types chosen -- an injection type
+   too when it is ticked (owner, 2 Nov 2026; this PC only, the server and the phone have no
+   such tick yet); commission = eligible sale amount x pct / 100; store remaining = profit -
+   commission.
+ - exclude (this PC only): medicines left out by name (any batch), after the bill discount
+   is shared out, so the other lines keep their amounts.
  - Injection report: injection types only; doctor margin = profit when positive, else 0
    and the line is flagged; the percentage is not used.
  - A loss (profit < 0) is flagged "loss" for review in both reports.
@@ -206,6 +211,11 @@ def doctor_margin(sales: Any, purchases: Any, opts: dict[str, Any] | None = None
         if isinstance(raw_types, (list, tuple)) and len(raw_types) else None
     )
     inj_types = {t for t in types if is_injection(t)} if types and any(is_injection(t) for t in types) else None
+    raw_exclude = opts.get("exclude")
+    exclude = (
+        {" ".join(_js_str(n).split()).upper() for n in raw_exclude}
+        if isinstance(raw_exclude, (list, tuple)) and len(raw_exclude) else None
+    )
     want_doctor = _js_str(_or(opts.get("doctor"), "")).strip().upper()
     rates = effective_rates(purchases)
 
@@ -226,12 +236,15 @@ def doctor_margin(sales: Any, purchases: Any, opts: dict[str, Any] | None = None
         for it in items:
             med_type = _js_str(_or(it.get("type"), ""))
             inj = is_injection(med_type)
-            if (not inj) if mode == "injection" else inj:
+            if mode == "injection" and not inj:
                 continue
-            if mode == "regular" and types and med_type.strip().lower() not in types:
+            # Regular report: no injection unless its type was ticked.
+            if mode == "regular" and (med_type.strip().lower() not in types if types else inj):
                 continue
             # Injection report: every injection type, or only the injection types ticked.
             if mode == "injection" and inj_types and med_type.strip().lower() not in inj_types:
+                continue
+            if exclude and " ".join(_js_str(_or(it.get("name"), "")).split()).upper() in exclude:
                 continue
             mid = _num(it.get("medicine_id"))
             k = _key(mid)

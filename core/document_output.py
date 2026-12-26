@@ -108,7 +108,7 @@ def _table_document_html(
   .footer {{ margin-top: 14px; font-size: 10pt; }}
 </style></head><body>
 <h1>{esc(title)}</h1>
-<p class="sub">{esc(subtitle)}<br/>Generated: {date_str}</p>
+<p class="sub">{esc(subtitle)}</p>
 <table><thead><tr>{hdr}</tr></thead><tbody>{body_rows}</tbody></table>
 <div class="footer">{footer_html}</div>
 </body></html>"""

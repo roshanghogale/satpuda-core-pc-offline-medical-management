@@ -106,11 +106,11 @@ class PC:
         return cid, mid
 
     def sell(self, customer_id, medicine_id, qty, rate=30.0):
-        from core.fy_serial import encode_sales_bill_no
-        from core.offline_first.numbers import take_serial
+        # Sales bills are one series (18 Nov 2026): the next number after the highest bill here.
+        from core.fy_serial import allocate_bill_number
 
-        serial = take_serial(self.till, "sales", 2026)
-        bill_no = encode_sales_bill_no(serial, 2026)
+        bill_no = allocate_bill_number(self.till, "SCB", bill_date="2026-10-25")
+        serial = int(bill_no.split("/FY")[0][3:])
         sid = self.till.execute(
             "INSERT INTO sales (bill_no, customer_id, bill_date, total_amount, amount_paid, cash_paid, fy_start_year, fy_serial) "
             "VALUES (?,?,?,?,?,?,?,?)",

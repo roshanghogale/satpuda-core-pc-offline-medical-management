@@ -100,18 +100,26 @@ def _allocate_purchase_number(
     if prefix_u == "APU":
         return local_no
 
-    # Offline-first: from this PC's reserved block (core/offline_first/numbers.py).
+    # Offline-first: ONE series for every device (owner, 19 Nov 2026, as sales since 18 Nov) --
+    # the next number after the highest purchase this copy knows. No block is reserved for
+    # purchases any more (a PC printed purchase 77 from its block while the shop was at 129);
+    # a clash with another device's purchase is settled by the server, which moves the later
+    # one (core/offline_first/outbox.py adopts the moved number).
+    # A LAN Main / Counter PC keeps its purchase block (numbers.purchases_from_blocks) and only
+    # falls back to the local rule when the block runs out.
     try:
         from core.offline_first.runtime import is_active as _of_active
 
         if _of_active():
-            from core.fy_serial import encode_purchase_no, fy_start_year_for_date
-            from core.offline_first.numbers import take_serial
+            from core.offline_first import numbers as _of_numbers
 
-            fy = fy_start_year_for_date(purchase_date)
-            serial = take_serial(conn, "purchases", fy)
-            if serial is not None:
-                return encode_purchase_no(serial, fy)
+            if _of_numbers.purchases_from_blocks():
+                from core.fy_serial import encode_purchase_no, fy_start_year_for_date
+
+                fy = fy_start_year_for_date(purchase_date)
+                serial = _of_numbers.take_serial(conn, "purchases", fy)
+                if serial is not None:
+                    return encode_purchase_no(serial, fy)
             return local_no
     except Exception as exc:
         print(f"[purchase] offline-first number: {exc}")

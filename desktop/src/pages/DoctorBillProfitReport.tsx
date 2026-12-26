@@ -37,6 +37,10 @@ type BillReport = {
   doctors: DoctorRow[]
   totals: { bills: number; sale: number; cost: number; profit: number; pct: number }
   flag_counts: Record<string, number>
+  method?: string
+  method_note?: string
+  /** The cost the report used: with GST or without. */
+  with_gst?: boolean
 }
 
 const PREVIEW_ROWS = 400
@@ -94,6 +98,9 @@ export function DoctorBillProfitReport({
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [printTo, setPrintTo] = useState<'' | 'dot_matrix' | 'printer'>('')
+  // Cost with / without GST (owner, 2 Nov 2026), so the profit is the sale bill's margin
+  // either way; '' = Settings > Sales & Billing > Margin cost until the box is changed.
+  const [costGst, setCostGst] = useState<'' | 'with' | 'without'>('')
   const seq = useRef(0)
 
   // Starts with every doctor ticked ("All N doctors"); Clear all, then tick the ones wanted.
@@ -106,7 +113,7 @@ export function DoctorBillProfitReport({
   // None ticked or all ticked = every doctor (a bill without a doctor too).
   const chosen = picked.length === doctors.length ? [] : picked
   const problem = !from || !to ? 'Choose the From and To dates.' : from > to ? 'From date is after To date.' : ''
-  const filters = { mode: 'bills', from, to, doctors: chosen }
+  const filters = { mode: 'bills', from, to, doctors: chosen, cost_gst: costGst }
   const key = JSON.stringify(filters)
 
   useEffect(() => {
@@ -210,6 +217,18 @@ export function DoctorBillProfitReport({
               <span className="dm-label">Doctors (one or more)</span>
               <TypePicker types={doctors} picked={picked} onChange={setPicked} noun="doctor" />
             </div>
+            <div className="dm-field">
+              <span className="dm-label">Purchase cost</span>
+              <select
+                className="settings-input"
+                value={costGst || (report ? (report.with_gst ? 'with' : 'without') : '')}
+                onChange={(e) => setCostGst(e.target.value as 'with' | 'without')}
+              >
+                {!costGst && !report ? <option value="">As set in Settings</option> : null}
+                <option value="with">Including GST</option>
+                <option value="without">Excluding GST</option>
+              </select>
+            </div>
             {modeSwitch}
           </div>
 
@@ -248,10 +267,9 @@ export function DoctorBillProfitReport({
                     <b>{money(t.pct)}%</b>
                   </div>
                 </div>
-                {flags.estimated || flags.unavailable ? (
+                {flags.unavailable ? (
                   <p className="muted">
-                    {flags.estimated ? `${flags.estimated} line(s) had no purchase of that batch: the cost recorded on the bill is used. ` : ''}
-                    {flags.unavailable ? `${flags.unavailable} line(s) have no cost at all (taken as 0, so their profit is too high).` : ''}
+                    {`${flags.unavailable} line(s) have no cost at all (taken as 0, so their profit is too high).`}
                   </p>
                 ) : null}
                 {report.rows.length ? (

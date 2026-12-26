@@ -19,6 +19,24 @@ _PID_FILE = "desktop_api.pid"
 _CLOSE_BACKUP_DONE = False
 # Bump when routes/payload change so the Tauri shell can replace a stale engine.
 API_REVISION = 69
+
+
+def _engine_file() -> tuple[str, int]:
+    """(path, modified time in whole seconds) of this engine's own exe; ("", 0) when run
+    from source. The app shell compares them with the exe it would start: an engine left
+    over from an earlier install answers with another file (or an older time) and is
+    replaced instead of being used (4 Dec 2026: a shop's engine stayed open after the app
+    closed, and a new install kept talking to it until the PC was restarted)."""
+    if not getattr(sys, "frozen", False):
+        return "", 0
+    try:
+        exe = os.path.abspath(sys.executable)
+        return exe, int(os.path.getmtime(exe))
+    except Exception:
+        return "", 0
+
+
+_ENGINE_EXE, _ENGINE_EXE_MTIME = _engine_file()
 _server: Optional[ThreadingHTTPServer] = None
 _server_thread: Optional[threading.Thread] = None
 _port = _DEFAULT_PORT
@@ -610,8 +628,10 @@ def _offline_first_auto(sync: str) -> bool:
     try:
         from core.offline_first import AUTO_ACTIVATE
         from core.store_link import get_local_android_key
+        from core.sync_prefs import offline_first_on_open_pending
 
-        return bool(AUTO_ACTIVATE and get_local_android_key())
+        wanted = AUTO_ACTIVATE or offline_first_on_open_pending()
+        return bool(wanted and get_local_android_key())
     except Exception:
         return False
 
@@ -910,6 +930,8 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                         "revision": API_REVISION,
                         "python": f"{sys.version_info.major}.{sys.version_info.minor}",
                         "python_minor": sys.version_info.minor,
+                        "engine_exe": _ENGINE_EXE,
+                        "engine_exe_mtime": _ENGINE_EXE_MTIME,
                         "port": _port,
                         "db": _db.get("conn") is not None,
                         "db_path": _db.get("path") or "",
@@ -954,6 +976,9 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             "/api/reports/doctor-margin/export",
                             "/api/reports/doctor-margin/rules",
                             "/api/reports/doctor-margin/products",
+                            "/api/reports/stock-ledger",
+                            "/api/reports/stock-ledger/options",
+                            "/api/reports/stock-ledger/export",
                             "/api/customers/gst",
                             "/api/voice/pack",
                             "/api/voice/ready",
@@ -1596,6 +1621,17 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                 _json_response(self, 200, list_schedules_for_export())
                 return
 
+            if path == "/api/reports/stock-ledger/options":
+                # Drug Inspector report (Inventory -> Export): every medicine name once.
+                conn = _db.get("conn")
+                if conn is None:
+                    _json_response(self, 503, {"error": "Database not open"})
+                    return
+                from core.medicine_stock_ledger import ledger_options
+
+                _json_response(self, 200, ledger_options(conn))
+                return
+
             if path == "/api/reports/doctor-margin/options":
                 # Doctor Margin Report (Sales History -> Export): doctors and medicine types.
                 conn = _db.get("conn")
@@ -1850,6 +1886,8 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             (qs.get("name") or qs.get("q") or [""])[0],
                             bill_date=(qs.get("bill_date") or [""])[0],
                             reserved=reserved,
+                            # an old bill being edited: every batch in stock
+                            editing=(qs.get("editing") or [""])[0] in ("1", "true"),
                         ),
                     )
                     return
@@ -1875,6 +1913,7 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             limit=int((qs.get("limit") or ["40"])[0] or 40),
                             bill_date=(qs.get("bill_date") or [""])[0],
                             reserved=reserved,
+                            editing=(qs.get("editing") or [""])[0] in ("1", "true"),
                         ),
                     )
                     return
@@ -2608,6 +2647,26 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     _json_response(self, 400, {"ok": False, "error": str(exc)})
                 return
+            if path in ("/api/reports/stock-ledger", "/api/reports/stock-ledger/export"):
+                # Drug Inspector report (core/medicine_stock_ledger.py): the preview, or a file /
+                # print. Body {from, to, medicines: [names], format}.
+                from core.medicine_stock_ledger import LedgerError, build_report as ledger_report
+                from core.medicine_stock_ledger import export_report as ledger_export
+
+                body = _read_json_body(self)
+                conn = _db.get("conn")
+                if conn is None:
+                    _json_response(self, 503, {"error": "Database not open"})
+                    return
+                try:
+                    if path.endswith("/export"):
+                        result = ledger_export(conn, body)
+                        _json_response(self, 200 if result.get("ok") else 400, result)
+                    else:
+                        _json_response(self, 200, ledger_report(conn, body))
+                except LedgerError as exc:
+                    _json_response(self, 400, {"ok": False, "error": str(exc)})
+                return
             if path in ("/api/reports/doctor-margin", "/api/reports/doctor-margin/export"):
                 # Doctor Margin Report (core/doctor_margin_report.py): the preview, or a file
                 # (xlsx / csv / pdf) / print. Body {from, to, doctor, types, mode, pct, style,
@@ -2895,6 +2954,23 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             "code": "offline_first_unsent",
                             "error": f"{_left} record(s) on this PC have not reached the server yet. "
                                      "Connect to the internet and wait for 'Synced', then switch.",
+                        })
+                        return
+                    try:
+                        from core.offline_first.schema import unsent_work_in_other_stores
+                        from core.store_manager import get_active_store_key
+
+                        _others = unsent_work_in_other_stores(get_active_store_key() or "")
+                    except Exception:
+                        _others = []
+                    if _others:
+                        _names = ", ".join(f'"{n}" ({k})' for n, k in _others)
+                        _json_response(self, 409, {
+                            "ok": False,
+                            "code": "offline_first_unsent_other_store",
+                            "error": f"Records in {_names} have not reached the server yet. "
+                                     "Open that store (Retail | Wholesale switch), wait for "
+                                     "'Synced', then switch.",
                         })
                         return
                     _of_worker.stop()

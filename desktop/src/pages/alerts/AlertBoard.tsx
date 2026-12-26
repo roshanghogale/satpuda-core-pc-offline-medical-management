@@ -232,6 +232,10 @@ type GridProps = {
   /** label of the action button at the end of every row ("Return", "Reorder") */
   rowActionLabel?: string | null
   onRowAction?: (i: number) => void
+  /** a Delete button beside the row action (Expired) */
+  onRowDelete?: (i: number) => void
+  /** row buttons off while an action runs */
+  busy?: boolean
   /** extra buttons on a group's heading (e.g. that supplier's PDF) */
   groupActions?: (g: RowGroup) => ReactNode
   empty?: string
@@ -251,6 +255,8 @@ export function AlertGrid({
   onActivate,
   rowActionLabel,
   onRowAction,
+  onRowDelete,
+  busy,
   groupActions,
   empty = 'Nothing here.',
   limit = 600,
@@ -306,9 +312,20 @@ export function AlertGrid({
         ))}
         {actionCol ? (
           <td className="alx-act" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="alx-row-btn" onClick={() => onRowAction?.(i)}>
+            <button type="button" className="alx-row-btn" disabled={busy} onClick={() => onRowAction?.(i)}>
               {rowActionLabel}
             </button>
+            {onRowDelete ? (
+              <button
+                type="button"
+                className="alx-row-btn alx-row-del"
+                disabled={busy}
+                title="Delete this expired batch: its stock becomes 0"
+                onClick={() => onRowDelete(i)}
+              >
+                Delete
+              </button>
+            ) : null}
           </td>
         ) : null}
       </tr>

@@ -380,13 +380,17 @@ def _drop_unsent(conn: sqlite3.Connection, local_id: int, collection: str = COLL
 
 
 def _new_bill_no(conn: sqlite3.Connection, bill_date: str) -> str:
+    # Sales bills are one series (core/offline_first/numbers.py NO_BLOCKS): the next number
+    # after the highest bill this copy knows -- except on a LAN Main / Counter PC, which keeps
+    # its sales block.
     from core.fy_serial import allocate_bill_number, encode_sales_bill_no, fy_start_year_for_date
-    from core.offline_first.numbers import take_serial
+    from core.offline_first import numbers
 
-    fy = fy_start_year_for_date(bill_date or None)
-    serial = take_serial(conn, "sales", fy)
-    if serial is not None:
-        return encode_sales_bill_no(serial, fy)
+    if numbers.sales_from_blocks():
+        fy = fy_start_year_for_date(bill_date or None)
+        serial = numbers.take_serial(conn, "sales", fy)
+        if serial is not None:
+            return encode_sales_bill_no(serial, fy)
     return allocate_bill_number(conn, "SCB", bill_date=bill_date or None)
 
 

@@ -62,7 +62,7 @@ class TheLists(unittest.TestCase):
             self.assertFalse(pull._shop_wide(name), name)
 
     def test_trigger_version(self):
-        self.assertIn(schema._SETTINGS_TRIGGER_VERSION, ("v10", "v11"))   # v11: page summaries
+        self.assertIn(schema._SETTINGS_TRIGGER_VERSION, ("v10", "v11", "v12"))   # v11: page summaries, v12: doctor reports
         self.assertIn("of_insert_settings_v9", schema._RETIRED_SETTINGS_TRIGGERS)
         self.assertIn("of_update_settings_v9", schema._RETIRED_SETTINGS_TRIGGERS)
 

@@ -158,12 +158,24 @@ class SyncCycle:
         client.give_back(fy, dropped)
         return dropped
 
+    def retire_sales_blocks(self) -> int:
+        """Sales bills and purchases are one series now (numbers.NO_BLOCKS): a sales or purchase
+        block this PC still holds is used up here and given back to the server once (a failure
+        is tried next cycle). Nothing on a LAN Main / Counter PC."""
+        conn = self._c()
+        with write_batch(conn):
+            retired = numbers.retire_blocks(conn)
+        for d in retired:
+            log.info("offline-first: %s numbers %s-%s are no longer reserved; given back",
+                     d["kind"], d["next_serial"], d["to_serial"])
+        return numbers.give_back_retired(conn, client.release_block)
+
     def top_up_numbers(self) -> None:
         from core.offline_first.runtime import current_fy
 
         conn = self._c()
         fy = current_fy()
-        for kind, size in numbers.BLOCK_SIZE.items():
+        for kind, size in numbers.reserved_kinds().items():
             if numbers.remaining(conn, kind, fy) < size // 2:
                 blk = client.number_block(kind, fy, size)
                 with write_batch(conn):
@@ -308,6 +320,10 @@ class SyncCycle:
         conn = self._c()
         schema.ensure_schema(conn) if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE name='of_meta'").fetchone() is None else None
+        try:
+            self.retire_sales_blocks()
+        except Exception as exc:                 # given back on a later cycle
+            log.debug("sales / purchase blocks: %s", exc)
         try:
             self.check_numbers()
         except Exception as exc:                 # offline: the blocks are used as they are
@@ -461,9 +477,31 @@ class Worker:
                 if self._stop.is_set():
                     self.cycle.close()
 
+    def _current_token(self, force_pair: bool = False) -> Optional[str]:
+        """This worker's store's key NOW (_loop runs inside _acting, so "active" is this
+        worker's store). A store session lasts 7 days; the token taken when the worker started
+        ran out mid-day and every push after it was refused "Invalid or expired token" (401)
+        until the app restarted -- the PC's bills never reached the server or the phone
+        (store 127 and two more, 4 Dec 2026). The session cache renews a token near its end;
+        force_pair re-pairs after a 401. Offline / no answer: the token held so far."""
+        try:
+            from core import server_api as api
+
+            # Never another store's key: _acting() is a no-op when this worker's store was
+            # removed from the PC, and "active" is then the registry's store.
+            if str(self.store_key or "").strip() and _active_store_key() != self.store_key:
+                return self.token
+            return api.store_token_for_active(force_pair=force_pair) or self.token
+        except Exception as exc:
+            log.debug("offline-first: store token not renewed: %s", exc)
+            return self.token
+
     def _run(self) -> None:
+        refused = False
         while not self._stop.is_set():
             wait = INTERVAL_IDLE
+            self.token = self._current_token(force_pair=refused)
+            refused = False
             try:
                 with client.bound_token(self.token):
                     self.last = self.cycle.run_once()
@@ -473,6 +511,9 @@ class Worker:
                 self.last = {"error": str(exc)}
                 if self._stop.is_set():
                     break                        # stopped (store switch): nothing more on this file
+                low = str(exc).lower()
+                refused = ("expired token" in low or "missing authorization" in low
+                           or "invalid or expired" in low)
                 try:
                     conn = self.cycle._c()
                     with write_batch(conn):

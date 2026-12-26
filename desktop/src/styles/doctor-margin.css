@@ -3,9 +3,10 @@
  * right aligned, one scroll (the dialog body), theme variables only. Reuses .modal-*,
  * .settings-input, .btn and .sat-table as they are. */
 
+/* vw/vh divided by the Appearance zoom (.window), so the footer buttons stay on screen. */
 .modal-card.dm-card {
-  width: min(1320px, 97vw);
-  max-height: 94vh;
+  width: min(1320px, calc(97vw / var(--ui-font-scale, 1)));
+  max-height: calc((100vh - 40px) / var(--ui-font-scale, 1));
 }
 
 .dm-body {
@@ -177,6 +178,65 @@
 .dm-empty-small {
   margin: 4px 6px;
   font-size: 11px;
+}
+
+/* Leave out medicines (2 Nov 2026): search box with a pick list, left-out names as chips. */
+.dm-field-full {
+  grid-column: 1 / -1;
+}
+.dm-exclude {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.dm-exclude-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.dm-exclude-row .settings-input {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+.dm-exclude .dm-types-pop {
+  width: min(420px, 90vw);
+}
+.dm-exclude button.dm-types-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.dm-exclude-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dm-chip-x {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dm-chip-x button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0 0 0 2px;
+  cursor: pointer;
+}
+.dm-exclude-type {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 .dm-method {

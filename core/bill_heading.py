@@ -182,7 +182,8 @@ def of(ctx: Any = None, settings: Optional[dict] = None) -> dict[str, Any]:
         reason = s.get(SETTINGS_REASON, "")
     # The "Bill of Supply (Micropro style)" bill template is a Bill of Supply whatever the
     # store's heading says (core/micropro_bill.py) -- a sale bill, not a supplier document.
-    if _word(s.get("template")) == BILL_OF_SUPPLY and not (
+    # Since 4 Dec 2026 that slip is a "Dot matrix slip style" (dot_matrix_style), same rule.
+    if BILL_OF_SUPPLY in (_word(s.get("template")), _word(s.get("dot_matrix_style"))) and not (
             str(getattr(ctx, "document_title", "") or "").strip()
             or str(s.get("document_title") or "").strip()):
         heading = BILL_OF_SUPPLY

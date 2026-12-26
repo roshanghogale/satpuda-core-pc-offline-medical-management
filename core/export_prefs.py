@@ -33,19 +33,29 @@ SCHEDULE_LAYOUT_LABELS = {
 }
 
 
-def _config_path() -> str:
+def _config_dir() -> str:
     if getattr(sys, "frozen", False):
         base = os.path.join(
             os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
             "VeterinaryApp",
         )
         os.makedirs(base, exist_ok=True)
-        return os.path.join(base, "export_format.txt")
+        return base
     return os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "config",
-        "export_format.txt",
     )
+
+
+def _store_file(name: str) -> str:
+    """This setting for the open store (core/store_prefs.py: each store its own, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), name)
+
+
+def _config_path() -> str:
+    return _store_file("export_format.txt")
 
 
 def load_default_export_format() -> str:
@@ -71,8 +81,7 @@ def save_default_export_format(fmt: str) -> None:
 
 
 def _schedule_layout_path() -> str:
-    base = os.path.dirname(_config_path())
-    return os.path.join(base, "schedule_report_layout.txt")
+    return _store_file("schedule_report_layout.txt")
 
 
 def load_schedule_report_layout() -> str:
@@ -98,8 +107,7 @@ def save_schedule_report_layout(layout: str) -> None:
 
 
 def _schedule_dm_prefs_path() -> str:
-    base = os.path.dirname(_config_path())
-    return os.path.join(base, "schedule_dm_prefs.json")
+    return _store_file("schedule_dm_prefs.json")
 
 
 def load_schedule_dm_prefs() -> dict:

@@ -21,8 +21,15 @@ def _config_dir() -> str:
     )
 
 
+def _store_file(name: str) -> str:
+    """This setting for the open store (core/store_prefs.py: each store its own, Nov 2026)."""
+    from core.store_prefs import store_file
+
+    return store_file(_config_dir(), name)
+
+
 def load_upi_qr_enabled() -> bool:
-    path = os.path.join(_config_dir(), 'upi_qr_enabled.txt')
+    path = _store_file('upi_qr_enabled.txt')
     try:
         if os.path.exists(path):
             raw = open(path, encoding='utf-8').read().strip().lower()
@@ -34,12 +41,12 @@ def load_upi_qr_enabled() -> bool:
 
 def save_upi_qr_enabled(enabled: bool) -> None:
     os.makedirs(_config_dir(), exist_ok=True)
-    with open(os.path.join(_config_dir(), 'upi_qr_enabled.txt'), 'w', encoding='utf-8') as f:
+    with open(_store_file('upi_qr_enabled.txt'), 'w', encoding='utf-8') as f:
         f.write('1' if enabled else '0')
 
 
 def load_upi_id() -> str:
-    path = os.path.join(_config_dir(), 'upi_id.txt')
+    path = _store_file('upi_id.txt')
     try:
         if os.path.exists(path):
             return open(path, encoding='utf-8').read().strip()
@@ -51,12 +58,12 @@ def load_upi_id() -> str:
 def save_upi_id(upi_id: str) -> None:
     os.makedirs(_config_dir(), exist_ok=True)
     cleaned = (upi_id or '').strip().lower().replace(' ', '')
-    with open(os.path.join(_config_dir(), 'upi_id.txt'), 'w', encoding='utf-8') as f:
+    with open(_store_file('upi_id.txt'), 'w', encoding='utf-8') as f:
         f.write(cleaned)
 
 
 def load_upi_qr_amount_mode() -> str:
-    path = os.path.join(_config_dir(), 'upi_qr_amount_mode.txt')
+    path = _store_file('upi_qr_amount_mode.txt')
     try:
         if os.path.exists(path):
             raw = open(path, encoding='utf-8').read().strip().lower()
@@ -72,7 +79,7 @@ def save_upi_qr_amount_mode(mode: str) -> None:
     if val not in _AMOUNT_MODES:
         val = AMOUNT_TOTAL
     os.makedirs(_config_dir(), exist_ok=True)
-    with open(os.path.join(_config_dir(), 'upi_qr_amount_mode.txt'), 'w', encoding='utf-8') as f:
+    with open(_store_file('upi_qr_amount_mode.txt'), 'w', encoding='utf-8') as f:
         f.write(val)
 
 

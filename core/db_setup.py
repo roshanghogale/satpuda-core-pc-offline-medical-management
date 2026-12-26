@@ -323,8 +323,14 @@ _TABLES = [
 
 # ── Public entry point ────────────────────────────────────────────────────────
 
-def initialise(conn: sqlite3.Connection):
-    """Create all tables, run all migrations, create triggers and views."""
+def initialise(conn: sqlite3.Connection, *, seed_profile: bool = True):
+    """Create all tables, run all migrations, create triggers and views.
+
+    ``seed_profile=False``: only the pharmacy_profile table, no row. A new store's file is
+    made while ANOTHER store is open (Settings > Stores, the Retail | Wholesale switch); the
+    seed reads the open store's profile and put its name, address, GST and DL into the new
+    store, which then sent it to the server as its own (Nov 2026). The row is written when
+    that store is first opened."""
     cur = conn.cursor()
     for sql in _TABLES:
         cur.execute(sql)
@@ -339,9 +345,12 @@ def initialise(conn: sqlite3.Connection):
     _run_bill_dues_follow_payments(conn)
 
     try:
-        from core.pharmacy_profile_io import ensure_pharmacy_profile_table
+        from core.pharmacy_profile_io import create_pharmacy_profile_table, ensure_pharmacy_profile_table
 
-        ensure_pharmacy_profile_table(conn)
+        if seed_profile:
+            ensure_pharmacy_profile_table(conn)
+        else:
+            create_pharmacy_profile_table(conn)
     except Exception:
         pass
 
@@ -444,6 +453,7 @@ def _migrate_all(cur, conn):
         print(f"purchase_return_items.stock_units migration: {e}")
 
     conn.commit()
+    _repair_online_purchases_counted_twice(conn)
 
 
 def _migrate_pending_orders(cur):
@@ -561,9 +571,15 @@ def _migrate_purchase_items_entry_paid(cur):
       entry_paid = total_amount - due
       where 'due' was stored at purchase-save time (before payment tab touched amount_paid).
     Falls back to amount_paid if due column is also 0.
+
+    Only when the column is new. Run again later (a backup restore), a purchase entered unpaid
+    and cleared since by a supplier payment has due 0: it was written as paid at entry, so the
+    payment counted twice and the supplier showed a credit nobody gave (17 Dec 2026).
     """
     try:
-        _alter_if_missing(cur, 'purchases', 'amount_paid_at_entry', 'REAL DEFAULT 0')
+        cols = _alter_if_missing(cur, 'purchases', 'amount_paid_at_entry', 'REAL DEFAULT 0')
+        if 'amount_paid_at_entry' in cols:
+            return
         # Reconstruct from total_amount - due (due was stored at save time)
         cur.execute("""
             UPDATE purchases
@@ -617,6 +633,48 @@ def _migrate_purchase_payment_split(cur):
         """)
     except Exception as e:
         print(f"purchase payment split migration: {e}")
+
+
+def _repair_online_purchases_counted_twice(conn) -> int:
+    """Purchases paid fully online that an older build copied down with the same amount as cash
+    too (see core.due_fifo.purchase_entry_split): the cash goes back to 0 and the supplier's
+    due / credit is worked out again. Returns how many purchases were put right.
+
+    Runs on every open; a store with nothing wrong is only read. The server has the right
+    figures already, so on offline-first the change is not sent as this PC's edit.
+    """
+    try:
+        rows = conn.execute("""
+            SELECT id, supplier_id FROM purchases
+            WHERE COALESCE(online_paid_at_entry, 0) > 0
+              AND ABS(COALESCE(cash_paid_at_entry, 0) - online_paid_at_entry) < 0.005
+              AND ABS(COALESCE(NULLIF(amount_paid_at_entry, 0), amount_paid, 0)
+                      - online_paid_at_entry) < 0.005
+        """).fetchall()
+        if not rows:
+            return 0
+        from contextlib import nullcontext
+
+        from core.offline_first.schema import capture_paused
+        from core.purchase_service import recalculate_supplier_due
+
+        has_capture = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='of_flags'").fetchone()
+        with capture_paused(conn) if has_capture else nullcontext():
+            conn.executemany("UPDATE purchases SET cash_paid_at_entry=0 WHERE id=?",
+                             [(r[0],) for r in rows])
+            for sid in sorted({int(r[1]) for r in rows if r[1]}):
+                recalculate_supplier_due(conn, sid, commit=False)
+        conn.commit()
+        print(f"[MIGRATION] {len(rows)} online-paid purchase(s) were counted twice: put right.")
+        return len(rows)
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        print(f"online purchases counted twice repair: {e}")
+        return 0
 
 
 _purchase_pay_migrate_lock = threading.Lock()
@@ -1127,11 +1185,56 @@ def ensure_recent_columns(conn) -> None:
     Each step is an ALTER only when the column is missing.
     """
     cur = conn.cursor()
+    try:
+        _migrate_base_table_columns(cur)
+    except Exception as e:
+        print(f"base table columns: {e}")
     _migrate_payment_allocations(cur)
     _migrate_return_credit(cur)
     _migrate_wholesale(cur)
     _migrate_profile_bank(cur)
     conn.commit()
+    _repair_online_purchases_counted_twice(conn)
+
+
+def _migrate_base_table_columns(cur):
+    """Every column the tables are made with today (_TABLES) that this store's file lacks.
+
+    A purchase on an Offline store made before v1.0.6 said "no such column: supplier_name"
+    (15 Nov 2026): that build added medicines.supplier_name in initialise(), which the engine
+    never runs on a store it opens, and the purchase save writes it. Columns are only ever
+    added (ALTER ... ADD COLUMN with the same type and constant default), never changed; one
+    a plain ALTER cannot add (key, NOT NULL with no default, a CURRENT_* default) is left.
+    """
+    mem = sqlite3.connect(":memory:")
+    try:
+        for sql in _TABLES:
+            mem.execute(sql)
+        tables = [r[0] for r in mem.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        for table in tables:
+            have = {r[1] for r in cur.execute(f"PRAGMA table_info({table})").fetchall()}
+            if not have:
+                continue
+            for _cid, col, col_type, notnull, dflt, pk in mem.execute(f"PRAGMA table_info({table})"):
+                if col in have or pk:
+                    continue
+                if dflt is not None and "CURRENT_" in str(dflt).upper():
+                    continue
+                if notnull and dflt is None:
+                    continue
+                spec = f"{col_type or ''}{f' DEFAULT {dflt}' if dflt is not None else ''}"
+                try:
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {spec}".rstrip())
+                except Exception as e:
+                    print(f"{table}.{col} column: {e}")
+        # Added by a migration, not in _TABLES: the stock a returned purchase line took off.
+        try:
+            _alter_if_missing(cur, 'purchase_return_items', 'stock_units', 'REAL')
+        except Exception as e:
+            print(f"purchase_return_items.stock_units column: {e}")
+    finally:
+        mem.close()
 
 
 def _migrate_payment_allocations(cur):

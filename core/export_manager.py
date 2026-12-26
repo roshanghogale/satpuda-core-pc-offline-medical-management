@@ -455,7 +455,6 @@ def _save_all_pdf(parent, sections):
   tr.even {{ background:#f7f7f7; }} tr.odd {{ background:#fff; }}
 </style></head><body>
 <h2>Full Data Export</h2>
-<p class="meta" style="text-align:center">Generated: {date_str}</p>
 {body}
 </body></html>"""
         _write_export_pdf(parent, html, 'export_all')
@@ -640,7 +639,7 @@ def _build_html(title, headers, rows):
 </head>
 <body>
 <h2>{esc(title)}</h2>
-<div class="meta">Generated: {date_str} &nbsp;|&nbsp; Total Records: {len(rows)}</div>
+<div class="meta">Total Records: {len(rows)}</div>
 <table>
   <thead><tr>{header_html}</tr></thead>
   <tbody>{rows_html}</tbody>
@@ -766,7 +765,7 @@ def _save_pdf_to_path(path, title, headers, rows, orientation="landscape"):
 <style>@page{{size:A4 {'portrait' if str(orientation).startswith('port') else 'landscape'};margin:10mm}}body{{font-family:Segoe UI,Arial;font-size:9pt}}
 table{{width:100%;border-collapse:collapse}}th{{background:#2c3e50;color:#fff;padding:4px}}
 td{{border:1px solid #ccc;padding:3px}}tr.even{{background:#f7f7f7}}</style></head><body>
-<h2>{esc(title)}</h2><p>{date_str} — {len(rows)} records</p>
+<h2>{esc(title)}</h2><p>{len(rows)} records</p>
 <table><thead><tr>{hdr_html}</tr></thead><tbody>{rows_html}</tbody>{_totals_html(headers, rows)}</table>
 </body></html>"""
     if not path.lower().endswith(".pdf"):
@@ -793,7 +792,7 @@ def _save_all_pdf_to_path(path, sections):
                  f"<tbody>{rows_html}</tbody>{_totals_html(headers, rows)}</table>")
     html = (
         f"<!DOCTYPE html><html><head><meta charset=UTF-8><title>Export All</title></head><body>"
-        f"<h2>Full Export</h2><p>{date_str}</p>{body}</body></html>"
+        f"<h2>Full Export</h2>{body}</body></html>"
     )
     if not path.lower().endswith(".pdf"):
         path = path.rsplit(".", 1)[0] + ".pdf"

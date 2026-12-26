@@ -1,0 +1,219 @@
+/* Drug Inspector Report screen (Inventory -> Export), 20 Dec 2026. Reuses .dm-screen from
+ * doctor-margin.css; theme variables only. Pick list on the left, the preview on the right. */
+
+.dm-screen-body.di-body {
+  display: flex;
+  gap: 14px;
+  overflow: hidden;
+  padding: 12px 16px;
+}
+.di-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.di-pick {
+  flex: 0 0 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.di-dates {
+  display: flex;
+  gap: 8px;
+}
+.di-dates .dm-field {
+  flex: 1 1 0;
+}
+.di-search {
+  width: 100%;
+}
+.di-sched {
+  align-self: flex-start;
+}
+.di-pick-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.di-pick-bar span {
+  flex: 1 1 auto;
+}
+.di-list {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.di-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.di-item:hover {
+  background: var(--surface-alt);
+}
+.di-item.on {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+.di-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.di-sch {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+.di-stock {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  min-width: 42px;
+  text-align: right;
+}
+.di-show {
+  width: 100%;
+}
+.di-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding-right: 4px;
+}
+.di-empty {
+  margin: 40px auto;
+  max-width: 560px;
+  text-align: center;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+.di-error {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger, #c0392b) 12%, transparent);
+  color: var(--danger, #c0392b);
+}
+.di-period {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+.di-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  background: var(--surface);
+}
+.di-table th {
+  text-align: left;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  padding: 4px 6px;
+  white-space: nowrap;
+  position: sticky;
+  top: 0;
+}
+.di-table td {
+  border: 1px solid var(--border);
+  padding: 3px 6px;
+}
+.di-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.di-table .b {
+  font-weight: 700;
+}
+.di-med {
+  margin-top: 18px;
+}
+.di-med h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--accent-dark);
+}
+.di-info {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 2px 0 6px;
+}
+.di-open td,
+.di-close td {
+  font-weight: 700;
+  background: var(--surface-alt);
+}
+.di-k-purchase td:nth-child(2) {
+  color: var(--success, #1e8449);
+}
+.di-k-sale_return td:nth-child(2) {
+  color: var(--success, #1e8449);
+}
+.di-k-writeoff td:nth-child(2),
+.di-k-purchase_return td:nth-child(2) {
+  color: var(--danger, #c0392b);
+}
+.di-phone {
+  color: var(--text-secondary);
+}
+.di-none {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+.di-now {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+/* Batches of a ticked medicine (21 Dec 2026) */
+.di-batches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 4px 8px 6px 30px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+  font-size: 12px;
+}
+.di-batches-label {
+  color: var(--text-secondary);
+}
+.di-batch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  font-weight: 600;
+}
+.di-batch input {
+  margin: 0;
+}
+.di-batch:not(.on) {
+  opacity: 0.6;
+  font-weight: 400;
+}
+.di-batch-meta {
+  font-weight: 400;
+  color: var(--text-secondary);
+  font-size: 11px;
+}

@@ -72,6 +72,7 @@ def register(app_version: str = "", device_name: str = "") -> dict:
 def number_block(kind: str, fy_start_year: int, size: int) -> dict:
     return _call("POST", "/api/sync/v2/number-block", {
         "install_id": install_id(), "kind": kind, "fy_start_year": int(fy_start_year), "size": int(size),
+        **_build_fields(),
     })
 
 
@@ -110,10 +111,26 @@ def push(events: list[dict], wipe_generation: Optional[int] = None, install: Opt
     """wipe_generation: the store's "Delete all data" this copy is on; the server refuses the
     push ("store_wiped") while the store is on a later one (core/store_wipe.py)."""
     # install: the id the store registered under (of_meta), which the worker passes.
-    body = {"install_id": str(install or install_id()), "events": events}
+    body = {"install_id": str(install or install_id()), "events": events, **_build_fields()}
     if wipe_generation is not None:
         body["wipe_generation"] = int(wipe_generation)
     return _call("POST", "/api/sync/v2/push", body, timeout=180.0)
+
+
+def _build_fields() -> dict:
+    """This PC's build and version: the server refuses writes from a retired build and keeps
+    the device list's version current (server appBuildGate, owner 19 Nov 2026)."""
+    try:
+        from core.app_version import APP_BUILD, version_label
+
+        return {"app_build": int(APP_BUILD), "app_version": version_label()[:32]}
+    except Exception:
+        return {}
+
+
+def is_update_required(exc: BaseException) -> bool:
+    """The server refused this PC's build: it must be updated to send again."""
+    return "update_required" in str(exc)
 
 
 def is_store_wiped(exc: BaseException) -> bool:
