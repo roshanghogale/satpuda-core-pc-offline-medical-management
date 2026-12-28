@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
 const API_HOST: &str = "127.0.0.1";
 const API_PORT: u16 = 8765;
@@ -347,12 +348,36 @@ fn localappdata_pythons() -> Vec<PathBuf> {
     out
 }
 
+fn rotate_engine_logs(log_path: &Path) {
+    let stem = log_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "desktop_api".to_string());
+    let dir = match log_path.parent() {
+        Some(d) => d,
+        None => return,
+    };
+    let numbered = |n: u32| dir.join(format!("{stem}.{n}.log"));
+    let _ = std::fs::remove_file(numbered(3));
+    for n in (1..3).rev() {
+        let _ = std::fs::rename(numbered(n), numbered(n + 1));
+    }
+    if log_path.is_file() {
+        let _ = std::fs::rename(log_path, numbered(1));
+    }
+}
+
 fn spawn_engine_with_logs(cmd: &mut Command, log_path: &Path) -> Result<Child, String> {
     let log_dir = log_path
         .parent()
         .ok_or_else(|| "invalid log path".to_string())?;
     std::fs::create_dir_all(log_dir).map_err(|e| format!("Cannot create {}: {e}", log_dir.display()))?;
 
+    // Keep the last runs. File::create wiped the previous run's log the moment
+    // the shop reopened the app, so a day that ended with the app closing on
+    // its own left nothing to read (28 Dec 2026, one shop). Now
+    // desktop_api.log is this run, desktop_api.1.log the one before, up to .3.
+    rotate_engine_logs(log_path);
     let log_file = std::fs::File::create(log_path)
         .map_err(|e| format!("Cannot write {}: {e}", log_path.display()))?;
     let err_file = log_file
@@ -522,6 +547,7 @@ fn ensure_engine_running(state: &ApiState) -> Result<&'static str, String> {
     if api_is_current() {
         return Ok("ready");
     }
+    log::warn!("engine: not answering with the current API; starting it (stale, missing, or died)");
 
     // Stale or missing engine — free the port and start current code.
     {
@@ -569,6 +595,66 @@ fn desktop_api_status() -> Result<bool, String> {
     Ok(api_is_current())
 }
 
+/// Where the shell and engine logs live (%LOCALAPPDATA%\VeterinaryApp\logs).
+fn logs_dir() -> PathBuf {
+    app_data_dir().join("logs")
+}
+
+/// Settings > Data & System > Data Maintenance > "Open logs folder".
+#[tauri::command]
+fn open_logs_folder() -> Result<String, String> {
+    let dir = logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("explorer");
+        cmd.arg(&dir);
+        cmd.spawn().map_err(|e| format!("explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(&dir).spawn().map_err(|e| format!("open: {e}"))?;
+    }
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// Notices an engine that ended on its own -- a crash, an antivirus kill, an
+/// `exit` inside Python -- and writes its exit code to the shell log with the
+/// time. Without this the only trace of "the app closed by itself" was a shop
+/// phone call (28 Dec 2026). Polls the child every few seconds; cheap.
+fn watch_engine(handle: AppHandle) {
+    let mut announced_pid: Option<u32> = None;
+    loop {
+        std::thread::sleep(Duration::from_secs(5));
+        let state = match handle.try_state::<ApiState>() {
+            Some(s) => s,
+            None => continue,
+        };
+        let mut guard = match state.child.lock() {
+            Ok(g) => g,
+            Err(_) => continue,
+        };
+        if let Some(child) = guard.as_mut() {
+            let pid = child.id();
+            if announced_pid != Some(pid) {
+                announced_pid = Some(pid);
+                log::info!("engine watchdog: watching pid {pid}");
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    log::error!(
+                        "engine (pid {pid}) ENDED ON ITS OWN: {status}. The window did not ask for it. \
+                         See desktop_api.log for its last lines; an antivirus or a crash is the usual cause."
+                    );
+                    *guard = None;
+                }
+                Ok(None) => {}
+                Err(e) => log::warn!("engine watchdog: try_wait failed: {e}"),
+            }
+        }
+    }
+}
+
 /// True while a deliberate restart is in flight, so the exit handler does not
 /// mistake it for the shop closing up and take a closing backup. A store switch
 /// prompts a restart, and backing up on each one would stall it for no reason.
@@ -577,6 +663,7 @@ static RESTARTING: AtomicBool = AtomicBool::new(false);
 /// Relaunch the desktop shell (Python engine stops on Exit, then starts again).
 #[tauri::command]
 fn restart_app(app: AppHandle) {
+    log::info!("restart_app asked for by the app (store switch / settings)");
     RESTARTING.store(true, Ordering::SeqCst);
     stop_engine(&app);
     app.restart();
@@ -625,15 +712,50 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ensure_desktop_api,
             desktop_api_status,
-            restart_app
+            restart_app,
+            open_logs_folder
         ])
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { .. } => {
+                log::info!("window '{}': close requested (X button or Alt+F4)", window.label())
+            }
+            WindowEvent::Destroyed => log::info!("window '{}': destroyed", window.label()),
+            _ => {}
+        })
         .setup(|app| {
+            // Always, not only in debug builds: the shop's own copy of what the
+            // window did and when -- engine start/stop, the X button, a crash
+            // of the engine, a restart. %LOCALAPPDATA%\VeterinaryApp\logs\
+            // app_shell.log, appended across runs, 2 MB then rolled once.
+            let mut targets = vec![Target::new(TargetKind::Folder {
+                path: logs_dir(),
+                file_name: Some("app_shell".into()),
+            })];
             if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
+                targets.push(Target::new(TargetKind::Stdout));
+            }
+            app.handle().plugin(
+                tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Info)
+                    .timezone_strategy(TimezoneStrategy::UseLocal)
+                    .max_file_size(2_000_000)
+                    .rotation_strategy(RotationStrategy::KeepOne)
+                    .targets(targets)
+                    .build(),
+            )?;
+            log::info!(
+                "==== Satpuda Core shell starting: pid {} exe {} app_root {} ====",
+                std::process::id(),
+                std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+                app_root().display()
+            );
+
+            let watch_handle = app.handle().clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("satpuda-engine-watch".into())
+                .spawn(move || watch_engine(watch_handle))
+            {
+                log::error!("engine watchdog thread: {e}");
             }
 
             // Never wait for Python on the UI thread — that marks the window
@@ -667,6 +789,14 @@ pub fn run() {
                 if QUITTING.swap(true, Ordering::SeqCst) {
                     return;
                 }
+                let how = match &event {
+                    RunEvent::ExitRequested { code, .. } => format!("exit requested, code {code:?}"),
+                    _ => "exit".to_string(),
+                };
+                log::info!(
+                    "shell quitting: {how}; restarting={}",
+                    RESTARTING.load(Ordering::SeqCst)
+                );
                 // Gone from the screen the moment the shop presses X; the
                 // backup and the engine shutdown below happen behind it.
                 // Before, the window sat there frozen for up to two minutes
