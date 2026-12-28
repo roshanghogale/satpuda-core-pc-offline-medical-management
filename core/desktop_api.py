@@ -3710,6 +3710,7 @@ def start_lan() -> None:
 
 
 def stop_desktop_api() -> None:
+    print("[engine] desktop API stopping (asked by the engine itself, not a kill)", flush=True)
     global _server, _server_thread
     try:
         from core.lan import service as lan

@@ -2588,6 +2588,33 @@ OK = tari restore kara (he jaatil) · Cancel = thamba`)) {
             </button>
           </div>
         </Frame>
+        <Frame title="Logs">
+          <Note>
+            What the app did and when: app_shell.log (the window: engine start/stop, X button,
+            engine died), desktop_api.log (the engine, this run; .1/.2/.3 = earlier runs),
+            windows_events.log (crashes and PC shutdowns seen by Windows, last 7 days). Send
+            these when the app closes on its own.
+          </Note>
+          <div className="iset-row">
+            <button
+              type="button"
+              className="settings-action-btn iset-secondary"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    const { invoke } = await import('@tauri-apps/api/core')
+                    const dir = await invoke<string>('open_logs_folder')
+                    setMsg(`Logs folder: ${dir}`)
+                  } catch {
+                    setMsg('Logs: %LOCALAPPDATA%\\VeterinaryApp\\logs')
+                  }
+                })()
+              }}
+            >
+              Open logs folder
+            </button>
+          </div>
+        </Frame>
         <StatusBar msg={msg} err={err} busy={busy} />
       </>
     )

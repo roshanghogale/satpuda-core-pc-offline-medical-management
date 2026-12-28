@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import threading
+from datetime import datetime
 
 # Match main.py: point HTTPS at a real CA bundle before any request is made.
 try:
@@ -70,12 +71,84 @@ def _ensure_python_310() -> None:
     raise SystemExit(1)
 
 
+class _StampedStream:
+    """stdout/stderr wrapper: every line starts with the local time. The engine log
+    had no times at all, so "when did it stop" could not be answered (28 Dec 2026)."""
+
+    def __init__(self, raw):
+        self._raw = raw
+        self._at_line_start = True
+
+    def write(self, text):
+        if not text:
+            return 0
+        out = []
+        for piece in text.splitlines(True):
+            if self._at_line_start and piece.strip():
+                out.append(datetime.now().strftime("%Y-%m-%d %H:%M:%S "))
+            out.append(piece)
+            self._at_line_start = piece.endswith("\n")
+        n = self._raw.write("".join(out))
+        try:
+            self._raw.flush()
+        except Exception:
+            pass
+        return n
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+
+def _install_engine_diagnostics() -> None:
+    """Timestamps, a startup header, tracebacks for every thread, an exit line, and a
+    heartbeat every 10 minutes -- so desktop_api.log shows how far the day got."""
+    import atexit
+    import threading
+    import traceback
+
+    if os.environ.get("SATPUDA_PLAIN_LOG") != "1":
+        sys.stdout = _StampedStream(sys.stdout)
+        sys.stderr = _StampedStream(sys.stderr)
+    try:
+        from core.app_version import version_label
+        ver = version_label()
+    except Exception:
+        ver = "?"
+    print(f"==== Satpuda engine starting: {ver} pid {os.getpid()} exe {sys.executable} ====", flush=True)
+
+    def _hook(exc_type, exc, tb):
+        print("UNHANDLED ERROR in main thread:\n" + "".join(traceback.format_exception(exc_type, exc, tb)), flush=True)
+    sys.excepthook = _hook
+
+    def _thook(args):
+        print(f"UNHANDLED ERROR in thread {args.thread.name if args.thread else '?'}:\n"
+              + "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)), flush=True)
+    threading.excepthook = _thook
+
+    atexit.register(lambda: print("==== Satpuda engine exiting (Python shutdown; a kill by the window or "
+                                  "another program leaves no such line) ====", flush=True))
+
+    def _beat():
+        while True:
+            threading.Event().wait(600)
+            print("[alive]", flush=True)
+    threading.Thread(target=_beat, daemon=True, name="Heartbeat").start()
+
+
 def main() -> int:
     _ensure_python_310()
+    _install_engine_diagnostics()
     if getattr(sys, "frozen", False):
         from core.frozen_appdata_setup import setup_frozen_appdata
 
         setup_frozen_appdata(chdir=True)
+        try:
+            from core.crash_history import start_in_background
+            from core.license_manager import _appdata_dir
+
+            start_in_background(os.path.join(_appdata_dir(), "logs"))
+        except Exception as exc:
+            print(f"crash history not started: {exc}", flush=True)
     else:
         dev_root = os.path.dirname(os.path.abspath(__file__))
         os.chdir(dev_root)
