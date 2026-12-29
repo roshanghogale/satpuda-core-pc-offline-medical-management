@@ -151,18 +151,40 @@ if ($CheckOnly) {
     $tag = ''
     [void](Set-StrongTls)
     $latestRel = $null
+    # 10 s, not 4: on a slow shop line the API answer alone took longer than 4 s,
+    # the check gave up, and the installer quietly fell back to the version it was
+    # built as (a shop got 1.0.11 while 1.0.14 was published, 29 Dec 2026).
     try {
         $r = [System.Net.HttpWebRequest]::Create("$ApiBase/repos/$Repo/releases/latest")
         $r.UserAgent        = 'SatpudaCoreInstaller'
         $r.Accept           = 'application/vnd.github+json'
-        $r.Timeout          = 4000
-        $r.ReadWriteTimeout = 4000
+        $r.Timeout          = 10000
+        $r.ReadWriteTimeout = 10000
         $resp = $r.GetResponse()
         try {
             $sr = New-Object System.IO.StreamReader($resp.GetResponseStream())
             try { $latestRel = $sr.ReadToEnd() | ConvertFrom-Json; $tag = $latestRel.tag_name } finally { $sr.Dispose() }
         } finally { $resp.Close() }
     } catch { $tag = '' }
+
+    # Second way to the same answer when the API gave none: the web address
+    # github.com/<repo>/releases/latest redirects to /releases/tag/<tag>. It has
+    # no 60-per-hour-per-address limit (shops behind one shared ISP address hit
+    # that on api.github.com) and it is served from a different host, so an ISP
+    # that cannot reach api.github.com usually still reaches it. The tag is taken
+    # from the redirect alone; nothing is downloaded.
+    if (($tag -eq '') -and ($ApiBase -eq 'https://api.github.com')) {
+        try {
+            $r = [System.Net.HttpWebRequest]::Create("https://github.com/$Repo/releases/latest")
+            $r.UserAgent         = 'SatpudaCoreInstaller'
+            $r.AllowAutoRedirect = $false
+            $r.Timeout           = 10000
+            $r.ReadWriteTimeout  = 10000
+            $resp = $r.GetResponse()
+            try { $loc = [string]$resp.Headers['Location'] } finally { $resp.Close() }
+            if ($loc -match '/releases/tag/(v[0-9]+(?:\.[0-9]+)*)(?:[/?#]|$)') { $tag = $Matches[1] }
+        } catch { $tag = '' }
+    }
 
     # The checksum of the LATEST release's zip, from its .sha256 sidecar. The
     # owner republishes builds into the same tag, so "same tag" no longer means
@@ -177,6 +199,11 @@ if ($CheckOnly) {
             foreach ($a in @($latestRel.assets)) {
                 if ($a.name -eq ($AssetName + '.sha256')) { $shaUrl = [string]$a.browser_download_url }
             }
+        }
+        # The API gave nothing but the redirect gave a tag: the sidecar's address
+        # follows from the tag and the asset name alone.
+        if ((-not $shaUrl) -and ($tag -ne '') -and ($ApiBase -eq 'https://api.github.com')) {
+            $shaUrl = "https://github.com/$Repo/releases/download/$tag/$AssetName.sha256"
         }
         if ($shaUrl) {
             # The checksum sits behind a redirect to GitHub's file host, which can take
@@ -984,6 +1011,22 @@ $UserAgent      = 'SatpudaCoreInstaller'
 New-Dir $AppRoot
 New-Dir $CacheDir
 
+# One download into this cache at a time. Two Setups at once (4 Dec 2026, a shop
+# PC) appended the same chunk twice - a too-big file in one, "the process cannot
+# access the file ... .part" in the other. The installer's own SetupMutex stops a
+# second wizard; this also covers anything else that runs this script.
+$script:CacheMutex = $null
+$cacheBusy = $false
+try {
+    $script:CacheMutex = New-Object System.Threading.Mutex($false, 'Local\SatpudaCoreDownloadCache')
+    $owned = $false
+    try { $owned = $script:CacheMutex.WaitOne(3000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+    if ($owned) { Dbg 'download cache lock taken' } else { $cacheBusy = $true; $script:CacheMutex = $null }
+} catch {
+    Dbg ('download cache lock not available: ' + $_.Exception.Message)
+}
+if ($cacheBusy) { Fail 'BUSY' 'Another Satpuda Core Setup is already downloading on this computer.' }
+
 # A staging folder left over from a previous failed run is dead weight, and it
 # is also the thing that must never be mistaken for an install.
 if (Test-Path -LiteralPath $script:Staging) {
@@ -1556,9 +1599,17 @@ function Invoke-SegmentedDownload([string]$u, [int64]$total, [int]$segs, [int]$p
         $Queue = [System.Collections.Queue]::Synchronized((New-Object System.Collections.Queue))
         $todo  = 0
         for ($i = 0; $i -lt $count; $i++) {
-            $len = Get-FileLength ($prefix + $i)
+            $len  = Get-FileLength ($prefix + $i)
+            $want = $bounds[$i][1] - $bounds[$i][0] + 1
+            if ($len -gt $want) {
+                # Longer than its share of the file: something appended to it twice
+                # (two Setups at once, 4 Dec 2026). Never glue it in; fetch it again.
+                Dbg ('chunk ' + $i + ' is ' + $len + ' bytes, expected ' + $want + '; downloading it again')
+                try { Remove-Item -LiteralPath ($prefix + $i) -Force } catch { }
+                $len = 0
+            }
             $Sync['done' + $i] = $len
-            if ($len -lt ($bounds[$i][1] - $bounds[$i][0] + 1)) { $Queue.Enqueue($i); $todo++ }
+            if ($len -lt $want) { $Queue.Enqueue($i); $todo++ }
         }
         if ($todo -eq 0) { return $true }
 
@@ -1700,8 +1751,22 @@ function Join-Segments([int64]$total) {
     Step 'Putting the download together'
     if (Test-Path -LiteralPath $PartFile) { Remove-Item -LiteralPath $PartFile -Force -ErrorAction SilentlyContinue }
 
-    $out = New-Object System.IO.FileStream((Get-LongPath $PartFile), [System.IO.FileMode]::Create,
-               [System.IO.FileAccess]::Write, [System.IO.FileShare]::None, 1048576)
+    # An antivirus scanning the last .part can hold it for a few seconds ("being
+    # used by another process", 4 Dec 2026): wait for it rather than give up.
+    $out = $null
+    for ($try = 1; $null -eq $out; $try++) {
+        try {
+            $out = New-Object System.IO.FileStream((Get-LongPath $PartFile), [System.IO.FileMode]::Create,
+                       [System.IO.FileAccess]::Write, [System.IO.FileShare]::None, 1048576)
+        } catch {
+            if ($try -ge 15) {
+                Fail 'BUSY' ('The download could not be put together because another program is holding ' +
+                             $PartFile + ' (' + $_.Exception.Message + ')')
+            }
+            Dbg ('part file busy (try ' + $try + '): ' + $_.Exception.Message)
+            if (Wait-Cancellable 2000) { Exit-Clean 3 }
+        }
+    }
     try {
         $buf  = New-Object byte[] 1048576
         $done = [int64]0
