@@ -89,6 +89,13 @@ _MEANING = {
 }
 
 
+def nice_date(raw: str) -> str:
+    """wevtutil's '2026-12-29T15:14:06.7970000Z' -> '2026-12-29 15:14:06'. The time is
+    the PC's local time already; the Z it prints is not UTC (checked against our own
+    logs, 29 Dec 2026), so it only misled whoever read the file."""
+    return re.sub(r"\.\d+Z?$", "", raw.strip()).replace("T", " ")
+
+
 def write_windows_events(logs_dir: str) -> str:
     """Write windows_events.log; return the one-line summary."""
     app = _app_events()
@@ -97,11 +104,11 @@ def write_windows_events(logs_dir: str) -> str:
     lines = [f"Windows events about Satpuda Core, last 7 days, written {datetime.now():%Y-%m-%d %H:%M:%S}", ""]
     lines.append(f"== Our app crashing or hanging (Application log): {len(app)} ==")
     for e in app:
-        lines.append(f"{e['date']}  [{e['source']} {e['id']}]  {e['text']}")
+        lines.append(f"{nice_date(e['date'])}  [{e['source']} {e['id']}]  {e['text']}")
     lines.append("")
     lines.append(f"== PC start / shutdown / restart (System log): {len(sysev)} ==")
     for e in sysev:
-        lines.append(f"{e['date']}  [{e['id']} {_MEANING.get(e['id'], '')}]  {e['text'][:200]}")
+        lines.append(f"{nice_date(e['date'])}  [{e['id']} {_MEANING.get(e['id'], '')}]  {e['text'][:200]}")
     with open(out, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     return (f"[crash-history] last 7 days: {len(app)} crash/hang entries about our app, "

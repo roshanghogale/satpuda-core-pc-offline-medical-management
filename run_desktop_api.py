@@ -144,9 +144,12 @@ def main() -> int:
         setup_frozen_appdata(chdir=True)
         try:
             from core.crash_history import start_in_background
+            from core.exe_check import start_in_background as start_exe_check
             from core.license_manager import _appdata_dir
 
             start_in_background(os.path.join(_appdata_dir(), "logs"))
+            # Were our .exe files rewritten since the install? (Paturda, Dec 2026)
+            start_exe_check(os.path.join(_appdata_dir(), "logs"))
         except Exception as exc:
             print(f"crash history not started: {exc}", flush=True)
     else:
