@@ -48,3 +48,8 @@ def test_writer_keeps_only_our_app_and_names_the_file(tmp_path, monkeypatch):
     assert "notepad.exe" not in text
     assert "1 crash/hang entries" in summary
     assert "0 PC start/shutdown entries" in summary
+
+
+def test_dates_are_written_as_plain_local_time_without_the_misleading_z():
+    assert crash_history.nice_date("2026-12-29T15:14:06.7970000Z") == "2026-12-29 15:14:06"
+    assert crash_history.nice_date("2026-12-29T15:14:06") == "2026-12-29 15:14:06"
