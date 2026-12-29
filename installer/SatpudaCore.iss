@@ -33,7 +33,7 @@
 ; ============================================================================
 
 #define MyAppName        "Satpuda Core"
-#define MyAppVersion     "1.0.11"
+#define MyAppVersion     "1.0.14"
 #define MyAppPublisher   "Satpuda"
 #define MyAppExeName     "SatpudaCore_Desktop.exe"
 #define MyEngineExeName  "SatpudaEngine.exe"
