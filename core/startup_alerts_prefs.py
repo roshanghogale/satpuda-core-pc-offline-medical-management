@@ -81,7 +81,7 @@ def should_show_startup_alerts() -> bool:
 
 import json  # noqa: E402
 
-CATEGORY_KEYS = ("low_stock", "out_of_stock", "near_expiry", "expired", "customer_due")
+CATEGORY_KEYS = ("low_stock", "out_of_stock", "near_expiry", "expired", "customer_due", "top_selling")
 # While the app is open, look again this often and pop up ONLY rows not already
 # shown today (a batch newly under its minimum, one that just crossed into the
 # near-expiry window or expired). 0 = only at startup.
@@ -95,7 +95,11 @@ _ROW_KEY_COLS = {
     "Near Expiry Alerts": (0, 2),    # name, batch
     "Expired Medicines": (0, 2),     # name, batch
     "Customer Due Alerts": (0, 1),   # customer, phone
+    "Top Selling": (1, 2, 7),        # medicine, pack, day
 }
+
+# Lists that inform rather than warn: the while-running re-check never pops them up again.
+INFO_TITLES = ("Top Selling",)
 
 
 def _prefs_path() -> str:
@@ -199,6 +203,8 @@ def unseen_alerts(tabs) -> list:
     seen = _seen_today()
     out = []
     for t in tabs or []:
+        if t.get("title") in INFO_TITLES:
+            continue
         rows = [r for r in t.get("rows") or [] if _row_key(t.get("title", ""), r) not in seen]
         if rows:
             out.append({**t, "rows": rows})

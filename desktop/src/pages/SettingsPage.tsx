@@ -40,6 +40,7 @@ import {
 } from './settings/PrefsPanels'
 import { DataSystemPanel, ImportPanel } from './settings/ImportDataPanels'
 import { AlertPrefsPanel } from './settings/AlertPrefsPanel'
+import { TopSellingPanel } from './alerts/TopSellingPanel'
 import { VoiceCommandsPanel } from '../voice/VoiceCommandsPanel'
 import { useVoiceEnabled } from '../voice/voiceEnabled'
 import { GstReportsPage } from './GstReportsPage'
@@ -185,6 +186,15 @@ export function SettingsPage({
     else if (!initialToggle) setToggleId(firstToggle)
     setNestedId(forced?.nested || tab.nestedTabs?.[0]?.id || 'low')
   }, [tabId, tab, initialSection, initialToggle])
+
+  // The alerts window's "Open Alert & Monitoring" names the list it was on (settingsToggle
+  // 'low' / 'expired' / 'top' ...): on a nested tab that is the nested list to open, not a
+  // toggle. Declared after the reset above so it runs after it.
+  useEffect(() => {
+    if (initialToggle && tab.layout === 'nested' && tab.nestedTabs?.some((n) => n.id === initialToggle)) {
+      setNestedId(initialToggle)
+    }
+  }, [initialToggle, tab])
 
   /** Voice Commands -> "Open Assistant settings": Data & System > My Assist, where the
    *  voice pack is downloaded. The tab-change reset would put the first section back. */
@@ -952,6 +962,10 @@ export function SettingsPage({
     }
 
     if (tabId === 'alerts') {
+      if (nestedId === 'top') {
+        // Daily best-selling products & supplier analysis: its own read, not the alerts bundle.
+        return <TopSellingPanel />
+      }
       if (nestedId === 'setup') {
         return (
           <AlertPrefsPanel

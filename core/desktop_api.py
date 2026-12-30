@@ -528,7 +528,20 @@ def _dashboard_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         # panel's own width drew nothing new -- see layout_config.banner_width_pct.
         "home_banner_width_pct": _home_banner_width_pct(),
         "dashboard_sections": _dashboard_sections_payload(),
+        # Best Selling ranking on Home (core/top_selling_report.py): today's top products, or
+        # the latest day with sales. None while an Online PC's copy of the books is being made.
+        "top_products": _home_top_products(conn),
     }
+
+
+def _home_top_products(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    try:
+        from core.top_selling_report import home_ranking_any_mode
+
+        return home_ranking_any_mode(conn)
+    except Exception as exc:
+        print(f"[dashboard] top products: {exc}", flush=True)
+        return None
 
 
 def _home_banner_width() -> int:
@@ -971,6 +984,7 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                             "/api/reports/gst/screen",
                             "/api/reports/gst/catalogue",
                             "/api/reports/gst/screen/export",
+                            "/api/reports/top-selling",
                             "/api/reports/doctor-margin",
                             "/api/reports/doctor-margin/options",
                             "/api/reports/doctor-margin/export",
@@ -1350,6 +1364,42 @@ class _DesktopApiHandler(BaseHTTPRequestHandler):
                     _json_response(self, 503, {"error": "Database not open"})
                     return
                 _json_response(self, 200, get_alerts(conn))
+                return
+            if path == "/api/reports/top-selling":
+                # Daily best-selling products & supplier analysis (core/top_selling_report.py).
+                # ?from=&to= (ISO) or ?period=day|week|month|range&value=; &limit= &order=qty|sales.
+                # An Online PC answers it from its copy of the books (online_report_copy).
+                from urllib.parse import parse_qs
+
+                from core.top_selling_report import (
+                    CopyNotReady, ReportError, best_selling, period_bounds, report_conn, unavailable_reason,
+                )
+
+                conn = _db.get("conn")
+                if conn is None:
+                    _json_response(self, 503, {"error": "Database not open"})
+                    return
+                reason = unavailable_reason()
+                if reason:
+                    _json_response(self, 200, {"ok": False, "error": reason})
+                    return
+                q = {k: (v[0] if v else "") for k, v in parse_qs(urlparse(self.path).query).items()}
+                try:
+                    if q.get("period"):
+                        a, b, _label = period_bounds(q.get("period", ""), q.get("value", ""))
+                    else:
+                        a, b = q.get("from", ""), q.get("to", "")
+                    with report_conn(conn) as books:
+                        _json_response(
+                            self, 200,
+                            best_selling(books, a, b, limit=q.get("limit") or 0, order=q.get("order") or "qty"),
+                        )
+                except CopyNotReady as exc:
+                    _json_response(self, 409, exc.answer)
+                except ReportError as exc:
+                    _json_response(self, 400, {"ok": False, "error": str(exc)})
+                except ValueError as exc:
+                    _json_response(self, 400, {"ok": False, "error": f"Bad date: {exc}"})
                 return
             if path == "/api/settings/contacts":
                 from core.desktop_settings_service import get_contacts

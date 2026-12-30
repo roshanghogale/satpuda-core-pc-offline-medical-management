@@ -146,6 +146,7 @@ export const SETTINGS_TABS: TabDef[] = [
       { id: 'expired', label: 'Expired' },
       { id: 'near', label: 'Near Expiry' },
       { id: 'dues', label: 'Customer Dues' },
+      { id: 'top', label: 'Top Selling' },
       { id: 'setup', label: 'Popup & Thresholds' },
     ],
   },

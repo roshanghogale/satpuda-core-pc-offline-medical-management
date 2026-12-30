@@ -1155,3 +1155,79 @@
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
+
+/* Home -> Best Selling (core/top_selling_report.home_ranking, 30 Dec 2026): today's top
+   products, or the latest day with sales, under the dashboard figures. */
+.home-top {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding: 6px 4px 6px;
+}
+.home-top-cell {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  background: var(--surface-alt);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+.home-top-rank {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 12px;
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+.home-top-cell.top1 .home-top-rank {
+  background: color-mix(in srgb, var(--warning, #e0a800) 35%, var(--surface));
+  color: var(--text, inherit);
+}
+.home-top-text {
+  min-width: 0;
+}
+.home-top-name {
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-top-qty {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+.home-top-qty b {
+  color: var(--accent-dark);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.home-top-sup {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+.home-top-empty {
+  padding: 8px 6px;
+  font-size: 12px;
+}
+.home-top-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.home-top-head .muted {
+  font-size: 11.5px;
+}

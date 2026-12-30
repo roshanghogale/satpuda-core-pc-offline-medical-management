@@ -61,6 +61,9 @@ const TAB_META: Record<string, { short: string; tone: string; settings: string }
   'Out of Stock': { short: 'Out of Stock', tone: 'bad', settings: 'out' },
   'Near Expiry Alerts': { short: 'Near Expiry', tone: 'warn', settings: 'near' },
   'Expired Medicines': { short: 'Expired', tone: 'bad', settings: 'expired' },
+  // Daily best sellers (owner, 30 Dec 2026): information, no row action; the full
+  // report with supplier-wise purchases is Alert & Monitoring -> Top Selling.
+  'Top Selling': { short: 'Top Selling', tone: 'info', settings: 'top' },
   'Customer Due Alerts': { short: 'Customer Due', tone: 'due', settings: 'dues' },
 }
 
@@ -152,6 +155,11 @@ export function StartupAlertsDialog({ open, tabs, onClose, onNavigate, title, er
       out.push({ label: 'Near expiry', value: rupees(sumColumn(near.columns, near.rows, VALUE_RATE)), tone: 'warn' })
     }
     if (due) out.push({ label: 'Customer due', value: rupees(sumColumn(due.columns, due.rows, 'Due Amount')), tone: '' })
+    const top = all.find((t) => t.title === 'Top Selling')
+    if (top?.rows?.length) {
+      const day = String(top.rows[0]?.[top.columns.indexOf('Date')] ?? '')
+      out.push({ label: `Sold ${day || 'latest day'}`.trim(), value: rupees(sumColumn(top.columns, top.rows, 'Total Sales')), tone: 'info' })
+    }
     return out
   }, [all])
 

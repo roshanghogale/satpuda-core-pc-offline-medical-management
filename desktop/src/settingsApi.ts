@@ -232,6 +232,91 @@ export type AlertCategoryKey =
   | 'near_expiry'
   | 'expired'
   | 'customer_due'
+  | 'top_selling'
+
+/* ── Daily best-selling products & supplier analysis (core/top_selling_report.py) ── */
+
+export type TopSellingSupplier = {
+  supplier: string
+  /** purchase bills of this product from this supplier */
+  purchases: number
+  /** packs bought (as on the purchase bills) and free packs */
+  qty: number
+  free_qty: number
+  /** rate per pack on the newest bill, and the lowest / highest ever paid */
+  last_rate: number
+  min_rate: number
+  max_rate: number
+  last_date: string
+  last_bill: string
+  /** no purchase bill: the supplier written on the opening-stock row */
+  opening_stock?: boolean
+}
+
+export type TopSellingProduct = {
+  rank: number
+  name: string
+  pack: string
+  type: string
+  /** bill units (tablets for strip-counted medicines), net of the period's returns */
+  qty: number
+  qty_text: string
+  returned_qty: number
+  bills: number
+  sales: number
+  share_pct: number
+  /** the supplier last bought from ('' = unknown) */
+  supplier: string
+  suppliers_n: number
+  suppliers: TopSellingSupplier[]
+  rate_low: number
+  rate_high: number
+}
+
+export type TopSellingDay = {
+  date: string
+  day: string
+  bills: number
+  qty: number
+  sales: number
+  top_name: string
+  top_pack: string
+  top_qty: number
+  top_qty_text: string
+  top_sales: number
+}
+
+export type TopSellingReport = {
+  ok: boolean
+  error?: string
+  from: string
+  to: string
+  label: string
+  order: 'qty' | 'sales'
+  limit: number
+  totals: { products: number; bills: number; qty: number; sales: number; days_with_sales: number | null }
+  products: TopSellingProduct[]
+  by_day: TopSellingDay[]
+}
+
+export type TopSellingPeriod = 'day' | 'week' | 'month' | 'range'
+
+/** GET /api/reports/top-selling. `value`: the day (ISO), any day of the week, 'YYYY-MM', or
+ *  'from..to'. An Online PC answers from its copy of the books (409 while it is being made). */
+export function fetchTopSelling(opts: {
+  period: TopSellingPeriod
+  value: string
+  limit?: number
+  order?: 'qty' | 'sales'
+}) {
+  const q = new URLSearchParams({
+    period: opts.period,
+    value: opts.value,
+    limit: String(opts.limit ?? 0),
+    order: opts.order || 'qty',
+  })
+  return jsonFetch<TopSellingReport>(`/api/reports/top-selling?${q.toString()}`)
+}
 
 /** core/startup_alerts_prefs.load_alert_popup_prefs + get_thresholds. */
 export type AlertPopupPrefs = {
