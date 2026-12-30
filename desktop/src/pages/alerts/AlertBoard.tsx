@@ -54,9 +54,9 @@ export function isBatchList(columns: string[]): boolean {
 }
 
 /** Money columns: two decimals, right-aligned. */
-const MONEY = /^(P\.Rate|MRP|Rate|Value|Due Amount|Total Amount|Paid Amount|Selling Rate|Purchase Rate)/
+const MONEY = /^(P\.Rate|MRP|Rate|Value|Due Amount|Total Amount|Paid Amount|Selling Rate|Purchase Rate|Total Sales|Last Rate|Lowest Rate|Highest Rate)/
 /** Count columns: right-aligned as they are. */
-const COUNT = /^(Qty|Stock|Current Stock|Quantity Expired|Available Qty|Days|Remaining Days|Due Days)/
+const COUNT = /^(Qty|Stock|Current Stock|Quantity Expired|Available Qty|Days|Remaining Days|Due Days|Sold Qty|Bills|Rank|Purchases|Purchased|Free)/
 
 /** Narrower headings for the long column names (the files keep the full names). */
 const SHORT_HEAD: Record<string, string> = {

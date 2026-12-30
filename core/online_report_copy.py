@@ -257,6 +257,8 @@ _GET_PATHS = (
     "/api/reports/wholesale", "/api/reports/wholesale/parties",
     "/api/export/options",
     "/api/reports/stock-ledger/options",
+    # Best-selling products & their suppliers (core/top_selling_report.py).
+    "/api/reports/top-selling",
     # Cash & Expenses: the register of a day / a month (core/cash_register.py).
     "/api/cash/day", "/api/cash/range",
 )

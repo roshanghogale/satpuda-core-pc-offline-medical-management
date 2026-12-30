@@ -53,6 +53,27 @@ export type DashboardResponse = {
    *  the Online read failed. Zeroes on this payload then mean "unknown",
    *  not "no sales today". */
   server_error?: string
+  /** Best Selling ranking (core/top_selling_report.home_ranking): today's top products, or
+   *  the latest day with sales. null while an Online PC's copy of the books is being made. */
+  top_products?: {
+    date: string
+    label: string
+    today: boolean
+    unavailable?: string
+    rows: {
+      rank: number
+      name: string
+      pack: string
+      qty: number
+      qty_text: string
+      bills: number
+      sales: number
+      supplier: string
+      suppliers_n: number
+    }[]
+    bills?: number
+    sales?: number
+  } | null
 }
 
 export type DesktopUiPrefs = {

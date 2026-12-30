@@ -46,6 +46,11 @@ const CATEGORIES: { key: AlertCategoryKey; label: string; hint: string }[] = [
     label: 'Customer dues',
     hint: 'Customers still owing at least the minimum amount below (and, if set, with a bill at least that many days old).',
   },
+  {
+    key: 'top_selling',
+    label: 'Top selling',
+    hint: 'The latest day with sales (today included, up to a week back): the 20 best sellers with quantity, bills, sales and the supplier last bought from. Information only; the full report is the Top Selling tab.',
+  },
 ]
 
 export function AlertPrefsPanel({

@@ -3,6 +3,7 @@ import {
   bannerUrl,
   fetchDashboard,
   type DashboardCard,
+  type DashboardResponse,
   type HomeQuickAction,
 } from '../api'
 import { ensureLocalEngine } from '../backend'
@@ -188,6 +189,8 @@ export function HomePage({ onNavigate, syncRefreshNonce = 0, active, storeName =
   const [previewPct, setPreviewPct] = useState(0)
   const bannerFrameRef = useRef<HTMLElement>(null)
   const [sections, setSections] = useState<Record<string, boolean>>({})
+  // undefined = not read yet (an older engine has no ranking); null = Online copy not ready.
+  const [topProducts, setTopProducts] = useState<DashboardResponse['top_products'] | undefined>(undefined)
 
   usePageHotkeys({
     // The hook has always taken this; no page passed it, so F5 and the
@@ -227,6 +230,7 @@ export function HomePage({ onNavigate, syncRefreshNonce = 0, active, storeName =
       }
       setPreviewPct(0) // what is saved is what shows now
       if (dash.dashboard_sections) setSections(dash.dashboard_sections)
+      if ('top_products' in dash) setTopProducts(dash.top_products ?? null)
       setServerError(dash.server_error || '')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -301,6 +305,7 @@ export function HomePage({ onNavigate, syncRefreshNonce = 0, active, storeName =
         const dash = await fetchDashboard()
         setTodayCards(dash.today_cards || dash.cards.slice(0, 6))
         setPeriodCards(dash.period_cards || dash.cards.slice(6))
+        if ('top_products' in dash) setTopProducts(dash.top_products ?? null)
       } catch {
         /* ignore background refresh */
       }
@@ -471,6 +476,74 @@ export function HomePage({ onNavigate, syncRefreshNonce = 0, active, storeName =
         </>
         ) : null}
       </Panel>
+      ) : null}
+
+      {/* Best Selling ranking (owner, 30 Dec 2026): today's top five, or the latest day with
+          sales; the full report with supplier-wise purchases is Alert & Monitoring -> Top
+          Selling. Hidden with the dashboard figures (Settings -> Appearance -> Dashboard
+          Sections), so the counter screen shows no takings. */}
+      {sections.home_dashboard !== false && homeSummary.show && topProducts !== undefined ? (
+        <Panel
+          title={`Best Selling${topProducts?.label ? ` — ${topProducts.label}` : ''}`}
+          className="home-top-panel"
+          headRight={
+            <div className="home-top-head">
+              {topProducts?.rows.length ? (
+                <span className="muted">
+                  {topProducts.bills ?? 0} bill{(topProducts.bills ?? 0) === 1 ? '' : 's'} · ₹
+                  {Number(topProducts.sales || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn-neutral btn-sm"
+                onClick={() => onNavigate('settings', { settingsTab: 'alerts', settingsToggle: 'top' })}
+              >
+                Full report →
+              </button>
+            </div>
+          }
+        >
+          {topProducts === null ? (
+            <p className="muted home-top-empty">
+              The best-selling list needs this PC&apos;s copy of the shop&apos;s books; it is being made. Open Home again in a minute.
+            </p>
+          ) : topProducts.unavailable ? (
+            <p className="muted home-top-empty">
+              This PC works Online: the shop&apos;s books are on the server, and this build cannot read them for the
+              best-selling list yet. An Offline-first PC of the shop shows it.
+            </p>
+          ) : !topProducts.rows.length ? (
+            <p className="muted home-top-empty">No sales in the last 7 days.</p>
+          ) : (
+            <div className="home-top">
+              {topProducts.rows.map((r) => (
+                <div key={`${r.rank}-${r.name}-${r.pack}`} className={`home-top-cell${r.rank === 1 ? ' top1' : ''}`}>
+                  <span className="home-top-rank">{r.rank}</span>
+                  <div className="home-top-text">
+                    <div className="home-top-name" title={`${r.name}${r.pack ? ` (${r.pack})` : ''}`}>
+                      {r.name}
+                      {r.pack ? <span className="muted"> · {r.pack}</span> : null}
+                    </div>
+                    <div className="home-top-qty">
+                      {/* "1100 tab = 11 strips": the units bold, the strips beside them */}
+                      <b>{r.qty_text.split(' = ')[0]}</b>
+                      {r.qty_text.includes(' = ') ? <span> ({r.qty_text.split(' = ')[1]})</span> : null} · ₹
+                      {Number(r.sales || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                    <div className="home-top-qty">
+                      {r.bills} bill{r.bills === 1 ? '' : 's'}
+                    </div>
+                    <div className="home-top-sup" title={r.supplier || 'Unknown supplier'}>
+                      {r.supplier || 'Unknown supplier'}
+                      {r.suppliers_n > 1 ? ` +${r.suppliers_n - 1}` : ''}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
       ) : null}
       <HomeExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
       <WholesaleReportsDialog open={wholesaleOpen} onClose={() => setWholesaleOpen(false)} />

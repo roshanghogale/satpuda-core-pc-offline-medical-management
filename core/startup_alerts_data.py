@@ -21,6 +21,8 @@ _TAB_ACTIONS = {
     "Near Expiry Alerts": ("return", "Return"),
     "Expired Medicines": ("return", "Return"),
     "Customer Due Alerts": (None, None),
+    # Top Selling (owner, 30 Dec 2026): the latest day's best sellers, information only.
+    "Top Selling": (None, None),
 }
 
 
@@ -31,6 +33,7 @@ CATEGORY_BY_TITLE = {
     "Near Expiry Alerts": "near_expiry",
     "Expired Medicines": "expired",
     "Customer Due Alerts": "customer_due",
+    "Top Selling": "top_selling",
 }
 
 
@@ -57,10 +60,12 @@ def collect_startup_alerts(conn, db_path=None, categories=None):
         bg = sqlite3.connect(db_path, check_same_thread=False)
         try:
             alerts = _collect_alert_data(bg)
+            alerts.append(_top_selling_tab(bg))
         finally:
             bg.close()
     else:
         alerts = _collect_alert_data(conn)
+        alerts.append(_top_selling_tab(conn))
     if categories:
         alerts = [
             a for a in alerts
@@ -233,7 +238,25 @@ def _collect_alert_data_online(conn):
         for name, unit, mrp, rate, med_type, supplier in sections["out_of_stock"]
     ]
     customer_due = fetch_customer_due_summary_online(conn, area=True)
-    return _tabs(low_stock, out_of_stock, near_expiry, expired, customer_due)
+    tabs = _tabs(low_stock, out_of_stock, near_expiry, expired, customer_due)
+    # Online the best sellers come from this PC's read-only copy of the store's books
+    # (core/online_report_copy.py); an empty list while that copy is still being made.
+    tabs.append(_top_selling_tab(conn))
+    return tabs
+
+
+def _top_selling_tab(conn):
+    """The "Top Selling" list (core/top_selling_report.py): the latest day's best sellers with
+    the supplier each was last bought from. A failed read is an empty list, never an error --
+    the stock and due warnings must still reach the shop."""
+    from core.top_selling_report import POPUP_COLUMNS, TITLE, popup_rows_any_mode
+
+    try:
+        rows = popup_rows_any_mode(conn)
+    except Exception as exc:
+        print(f"[startup-alerts] top selling: {exc}", flush=True)
+        rows = []
+    return _alert(TITLE, list(POPUP_COLUMNS), rows, group_by="Supplier")
 
 
 # Expired / Near Expiry carry what the shop needs to send them back (owner, 19 Oct 2026):
