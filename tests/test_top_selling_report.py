@@ -186,6 +186,13 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(tsr.period_bounds("month", "2026-02")[:2], ("2026-02-01", "2026-02-28"))
         self.assertEqual(tsr.period_bounds("month", "2026-12")[:2], ("2026-12-01", "2026-12-31"))
         self.assertEqual(tsr.period_bounds("range", "2026-11-01..2026-11-15")[:2], ("2026-11-01", "2026-11-15"))
+        # the financial year, April to March, as the dashboard counts it
+        self.assertEqual(tsr.period_bounds("year", "2026"), ("2026-04-01", "2027-03-31", "FY 2026-27"))
+        self.assertEqual(tsr.period_bounds("year", "2025-26")[:2], ("2025-04-01", "2026-03-31"))
+        self.assertEqual(tsr.period_bounds("year", "2026-02-10")[:2], ("2025-04-01", "2026-03-31"))
+        self.assertEqual(tsr.period_bounds("year", "2026-04-01")[:2], ("2026-04-01", "2027-03-31"))
+        self.assertEqual(tsr.period_bounds("year", "", today=date(2026, 12, 30))[2], "FY 2026-27")
+        self.assertEqual(tsr.period_bounds("year", "", today=date(2026, 3, 31))[2], "FY 2025-26")
         with self.assertRaises(tsr.ReportError):
             tsr.period_bounds("range", "2026-11-01")
         with self.assertRaises(tsr.ReportError):

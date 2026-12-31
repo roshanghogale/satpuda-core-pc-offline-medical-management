@@ -299,7 +299,7 @@ export type TopSellingReport = {
   by_day: TopSellingDay[]
 }
 
-export type TopSellingPeriod = 'day' | 'week' | 'month' | 'range'
+export type TopSellingPeriod = 'day' | 'week' | 'month' | 'year' | 'range'
 
 /** GET /api/reports/top-selling. `value`: the day (ISO), any day of the week, 'YYYY-MM', or
  *  'from..to'. An Online PC answers from its copy of the books (409 while it is being made). */
