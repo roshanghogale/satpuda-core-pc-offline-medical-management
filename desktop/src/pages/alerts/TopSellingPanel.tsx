@@ -68,6 +68,18 @@ function addMonths(ym: string, n: number): string {
 }
 
 /** 'YYYY-MM-DD' -> '30 Dec 2026' (the engine's own label is used once it answers). */
+/** The financial year (April to March) an ISO day falls in, by its first calendar year. */
+function fyOf(isoDay: string): number {
+  const d = new Date(`${isoDay}T00:00:00`)
+  return d.getMonth() + 1 >= 4 ? d.getFullYear() : d.getFullYear() - 1
+}
+
+/** The running financial year and the six before it, newest first. */
+function fyChoices(): number[] {
+  const now = fyOf(todayIso())
+  return Array.from({ length: 7 }, (_, i) => now - i)
+}
+
 function showDay(isoDay: string): string {
   const d = new Date(`${isoDay}T00:00:00`)
   if (Number.isNaN(d.getTime())) return isoDay
@@ -90,6 +102,8 @@ export function TopSellingPanel() {
   // any day of the week (the engine takes Monday to Sunday around it)
   const [week, setWeek] = useState(todayIso)
   const [month, setMonth] = useState(() => monthOf(todayIso()))
+  // the financial year's first calendar year: 2026 = April 2026 to March 2027
+  const [fy, setFy] = useState(() => fyOf(todayIso()))
   const [from, setFrom] = useState(() => addDays(todayIso(), -6))
   const [to, setTo] = useState(todayIso)
   const [order, setOrder] = useState<'qty' | 'sales'>('qty')
@@ -114,7 +128,8 @@ export function TopSellingPanel() {
     return () => document.removeEventListener('mousedown', close)
   }, [])
 
-  const value = period === 'day' ? day : period === 'week' ? week : period === 'month' ? month : `${from}..${to}`
+  const value =
+    period === 'day' ? day : period === 'week' ? week : period === 'month' ? month : period === 'year' ? String(fy) : `${from}..${to}`
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -147,6 +162,7 @@ export function TopSellingPanel() {
     if (period === 'day') setDay((d) => addDays(d, n))
     else if (period === 'week') setWeek((d) => addDays(d, 7 * n))
     else if (period === 'month') setMonth((m) => addMonths(m, n))
+    else if (period === 'year') setFy((y) => y + n)
     else {
       const len = Math.round((new Date(`${to}T00:00:00`).getTime() - new Date(`${from}T00:00:00`).getTime()) / 86400000) + 1
       setFrom((f) => addDays(f, len * n))
@@ -159,6 +175,7 @@ export function TopSellingPanel() {
     setDay(t)
     setWeek(t)
     setMonth(monthOf(t))
+    setFy(fyOf(t))
     setFrom(addDays(t, -6))
     setTo(t)
   }
@@ -185,8 +202,9 @@ export function TopSellingPanel() {
       return Number.isNaN(d.getTime()) ? report.label : d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
     }
     if (period === 'week') return `Week ${report.label}`
+    if (period === 'year') return `${report.label} (Apr ${fy} - Mar ${fy + 1})`
     return report.label
-  }, [report, period, month])
+  }, [report, period, month, fy])
 
   function rankRows(list: TopSellingProduct[]): unknown[][] {
     return list.map((p) => [
@@ -341,6 +359,7 @@ export function TopSellingPanel() {
               <option value="day">Day</option>
               <option value="week">Week</option>
               <option value="month">Month</option>
+              <option value="year">Year (Apr - Mar)</option>
               <option value="range">Date range</option>
             </select>
           </label>
@@ -360,6 +379,18 @@ export function TopSellingPanel() {
             <label className="iset-field mid">
               <span>Month</span>
               <input type="month" className="settings-input" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+            </label>
+          ) : null}
+          {period === 'year' ? (
+            <label className="iset-field mid">
+              <span>Financial year</span>
+              <select className="settings-input" value={fy} onChange={(e) => setFy(Number(e.target.value))}>
+                {fyChoices().map((y) => (
+                  <option key={y} value={y}>
+                    {y}-{String(y + 1).slice(2)}
+                  </option>
+                ))}
+              </select>
             </label>
           ) : null}
           {period === 'range' ? (

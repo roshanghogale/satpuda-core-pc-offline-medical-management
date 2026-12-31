@@ -41,6 +41,7 @@ POPUP_COLUMNS = ["Rank", "Medicine", "Pack", "Sold Qty", "Bills", "Total Sales",
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WEEK_RE = re.compile(r"^(\d{4})-W(\d{2})$")
 _MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
+_FY_RE = re.compile(r"^(\d{4})(?:-\d{2})?$")
 
 
 class ReportError(ValueError):
@@ -135,11 +136,12 @@ def qty_text(qty: float, med_type: str, unit: str, cache: dict | None = None) ->
 # ── periods ─────────────────────────────────────────────────────────────────────────────────
 
 def period_bounds(kind: str, value: str = "", today: date | None = None) -> tuple[str, str, str]:
-    """(from, to, label) of a day / week / month / range.
+    """(from, to, label) of a day / week / month / year / range.
 
     day:   an ISO date (today when blank)
     week:  'YYYY-Www' or any ISO date of the week; Monday to Sunday
     month: 'YYYY-MM' (this month when blank)
+    year:  the financial year: '2026', '2026-27' or any ISO day of it (the running one when blank)
     range: 'from..to' (both ISO)
     """
     today = today or date.today()
@@ -163,6 +165,18 @@ def period_bounds(kind: str, value: str = "", today: date | None = None) -> tupl
         start = date(y, mo, 1)
         end = (date(y + 1, 1, 1) if mo == 12 else date(y, mo + 1, 1)) - timedelta(days=1)
         return start.isoformat(), end.isoformat(), start.strftime("%b %Y")
+    if kind == "year":
+        # the financial year (April to March), as the Home dashboard counts it: '2026',
+        # '2026-27' or any ISO day in it; blank = the running one
+        m = _FY_RE.match(value)
+        if m:
+            y = int(m.group(1))
+        elif value:
+            d = date.fromisoformat(value)
+            y = d.year if d.month >= 4 else d.year - 1
+        else:
+            y = today.year if today.month >= 4 else today.year - 1
+        return f"{y}-04-01", f"{y + 1}-03-31", f"FY {y}-{str(y + 1)[2:]}"
     if kind == "range":
         a, _, b = value.partition("..")
         a, b = _iso(a), _iso(b)
